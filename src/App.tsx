@@ -1,0 +1,395 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { KeyboardEvent, PointerEvent, ReactNode } from 'react'
+import rawCountries from './data/countries.json'
+
+type Country = { id: string; name: string; flag: string; region: string; subregion: string; path: string; center: number[]; box: number[]; area: number; metrics: number[][][] }
+const countries: Country[] = rawCountries
+const find = (id: string) => countries.find(c => c.id === id)!
+const featured = ['USA', 'DEU', 'BRA', 'IND', 'JPN'].map(find)
+const aliases: Record<string, string> = { USA: 'US America United States of America', GBR: 'UK Great Britain Britain England', TUR: 'Turkey', KOR: 'Korea Republic of Korea', PRK: 'DPRK Korea', CZE: 'Czech Republic', ARE: 'UAE', RUS: 'Russian Federation', VNM: 'Viet Nam', CIV: 'Ivory Coast', CHN: 'PRC', PSE: 'West Bank Gaza', MMR: 'Burma', SWZ: 'Swaziland', TLS: 'East Timor' }
+const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+const flag = (country: Country) => country.flag ? String.fromCodePoint(...[...country.flag].map(c => c.charCodeAt(0) + 127397)) : '◈'
+
+const glyphs = {
+  globe: <><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18m0-18a14 14 0 0 0 0 18"/></>,
+  search: <><circle cx="10.8" cy="10.8" r="6.3"/><path d="m16 16 4 4"/></>,
+  chevron: <path d="m6 9 6 6 6-6"/>,
+  arrow: <path d="M4 12h15m-6-6 6 6-6 6"/>,
+  back: <path d="M20 12H5m6-6-6 6 6 6"/>,
+  plus: <path d="M12 5v14M5 12h14"/>,
+  minus: <path d="M5 12h14"/>,
+  focus: <><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/><circle cx="12" cy="12" r="2.5"/></>,
+  layers: <><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></>,
+  cursor: <path d="m4 4 7 16 2.5-6.5L20 11 4 4Z"/>,
+  info: <><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8v.1"/></>,
+  close: <path d="m6 6 12 12M18 6 6 18"/>,
+  pin: <><path d="M20 10c0 5-8 10.5-8 10.5S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></>,
+  gdp: <path d="M4 19h16M7 15v-3m5 3V8m5 7V5"/>,
+  trend: <path d="m3 17 6-6 4 4 7-8m-5 0h5v5"/>,
+  people: <><circle cx="9" cy="8" r="3"/><path d="M3 19v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m1-14a3 3 0 0 1 0 6m4 8v-2a4 4 0 0 0-3-4"/></>,
+  percent: <><path d="m5 19 14-14"/><circle cx="7.5" cy="7.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/></>,
+  file: <><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/></>,
+  download: <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>,
+  grip: <>{[8, 15].flatMap(x => [5, 12, 19].map(y => <circle key={`${x}-${y}`} cx={x} cy={y} r="1" />))}</>,
+  up: <path d="m6 15 6-6 6 6"/>,
+  check: <path d="m5 12 4 4L19 6"/>,
+  external: <path d="M13 5h6v6m0-6-8 8m7 0v6H5V6h6"/>,
+}
+type IconName = keyof typeof glyphs
+function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">{glyphs[name]}</svg>
+}
+const plainButton = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-line bg-white px-3.5 text-sm font-bold text-ink hover:bg-mint'
+const primaryButton = 'inline-flex min-h-12 items-center justify-center gap-2.5 rounded-lg bg-accent px-5 text-sm font-bold text-white hover:bg-[#084f48]'
+
+function Brand() {
+  return <div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-[11px] bg-[#0b3739] text-[#a9e6cc]"><Icon name="globe" size={23}/></span><div className="font-display text-[19px] font-extrabold tracking-[-0.055em]">Atlas<span className="ml-0.5 text-accent">Risk</span></div></div>
+}
+
+function Search({ selected, onSelect }: { selected: Country | null; onSelect: (country: Country) => void }) {
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(-1)
+  const wrap = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const id = useId()
+  const matches = useMemo(() => {
+    const term = normalize(query.trim())
+    if (!term) return featured
+    return countries.filter(c => normalize(`${c.name} ${c.id} ${c.flag} ${aliases[c.id] || ''}`).includes(term))
+      .sort((a, b) => Number(normalize(b.name).startsWith(term)) - Number(normalize(a.name).startsWith(term)) || a.name.localeCompare(b.name)).slice(0, 10)
+  }, [query])
+  useEffect(() => {
+    const press = (e: globalThis.KeyboardEvent) => {
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !(e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable]'))) {
+        e.preventDefault(); input.current?.focus()
+      }
+    }
+    document.addEventListener('keydown', press)
+    return () => document.removeEventListener('keydown', press)
+  }, [])
+  useEffect(() => {
+    if (active >= 0) document.getElementById(`${id}-${active}`)?.scrollIntoView({ block: 'nearest' })
+  }, [active, id])
+  function choose(c: Country) {
+    onSelect(c); setQuery(''); setOpen(false); setActive(-1)
+  }
+  function key(e: KeyboardEvent) {
+    if (e.key === 'Escape') { setOpen(false); setActive(-1); return }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault(); setOpen(true)
+      const dir = e.key === 'ArrowDown' ? 1 : -1
+      setActive(i => matches.length ? (i < 0 ? (dir > 0 ? 0 : matches.length - 1) : (i + dir + matches.length) % matches.length) : -1)
+    }
+    if (e.key === 'Enter' && open && matches.length) { e.preventDefault(); choose(matches[Math.max(0, active)]) }
+  }
+  return <div ref={wrap} className="relative z-30 w-full sm:w-[328px]" onBlur={e => { if (!wrap.current?.contains(e.relatedTarget)) setOpen(false) }}>
+    <div className="flex h-[49px] items-center gap-3 rounded-[11px] border border-[#d8e3e6] bg-white px-3.5 text-muted shadow-[0_2px_4px_#142d3c06] focus-within:border-accent">
+      <Icon name="search" size={19}/>
+      <input ref={input} value={query} onChange={e => { setQuery(e.target.value); setOpen(true); setActive(-1) }} onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onKeyDown={key} role="combobox" aria-label="Search for a country" aria-autocomplete="list" aria-expanded={open} aria-controls={open ? id : undefined} aria-activedescendant={open && active >= 0 ? `${id}-${active}` : undefined} placeholder="Search for a country…" className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none! placeholder:text-muted"/>
+      <kbd className="grid size-6 place-items-center rounded border border-line bg-canvas font-sans text-xs font-bold text-muted" aria-hidden="true">/</kbd>
+    </div>
+    {open && <div className="absolute inset-x-0 top-full mt-2 rounded-xl border border-line bg-white p-2 shadow-[0_12px_32px_#152b3922]">
+      <div className="px-2 pb-1 pt-2 text-xs font-bold uppercase tracking-[0.12em] text-muted">{query.trim() ? 'Search results' : 'Popular countries'}</div>
+      <div id={id} role="listbox" aria-label="Countries" className="max-h-64 overflow-auto">
+        {matches.map((c, i) => <div key={c.id} role="option" aria-selected={selected?.id === c.id} id={`${id}-${i}`} onPointerDown={e => e.preventDefault()} onClick={() => choose(c)} className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 text-sm hover:bg-mint ${i === active ? 'bg-mint' : ''}`}><span aria-hidden="true">{flag(c)}</span><span className="flex-1 font-bold">{c.name}</span><span className="text-xs text-muted">{c.id}</span></div>)}
+        {!matches.length && <p className="px-2 py-3 text-sm text-muted">No countries match your search.</p>}
+      </div>
+    </div>}
+  </div>
+}
+
+function project(lon: number, lat: number) {
+  const l = lon * Math.PI / 180, p = lat * Math.PI / 180, a = p * p, b = a * a
+  return [600 + l * (.8707 - .131979 * a + b * (-.013791 + b * (.003971 * a - .001529 * b))) * 213, 285 - p * (1.007226 + a * (.015085 + b * (-.044475 + .028874 * a - .005916 * b))) * 193]
+}
+const graticules = [
+  ...[-150, -120, -90, -60, -30, 0, 30, 60, 90, 120, 150].map(lon => Array.from({ length: 37 }, (_, i) => project(lon, i * 5 - 90))),
+  ...[-60, -30, 0, 30, 60].map(lat => Array.from({ length: 73 }, (_, i) => project(i * 5 - 180, lat))),
+].map(points => 'M' + points.map(p => p.map(v => v.toFixed(1)).join(',')).join('L'))
+const mapLabels = [
+  ['NORTH AMERICA', -105, 47], ['SOUTH AMERICA', -60, -14], ['EUROPE', 15, 50], ['AFRICA', 18, 5], ['ASIA', 91, 44], ['OCEANIA', 137, -26],
+  ['PACIFIC OCEAN', -138, 3], ['ATLANTIC OCEAN', -36, 18], ['INDIAN OCEAN', 77, -25], ['PACIFIC OCEAN', 154, 10],
+] as const
+const landColors = ['#f3f6f0', '#edf3ed', '#f6f7f0', '#edf2ec', '#f4f6f1']
+type View = { x: number; y: number; w: number }
+function WorldMap({ selected, onSelect }: { selected: Country | null; onSelect: (country: Country) => void }) {
+  const viewport = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ x: number; y: number; at: View; moved: boolean } | null>(null)
+  const suppress = useRef(false)
+  const [size, setSize] = useState({ w: 1200, h: 520 })
+  const [camera, setCamera] = useState<View | null>(null)
+  const [hover, setHover] = useState<Country | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const ratio = size.w / size.h
+  const base = useMemo(() => {
+    if (!selected) return { x: 600, y: 253, w: Math.max(1240, ratio * 489) }
+    const [l, t, r, b] = selected.box
+    return { x: (l + r) / 2, y: (t + b) / 2, w: Math.min(1240, Math.max(15, (r - l) * 1.4, (b - t) * ratio * 1.44)) }
+  }, [selected, ratio])
+  const view = camera || base
+  const h = view.w / ratio
+  const scale = view.w / size.w
+  useEffect(() => {
+    const el = viewport.current
+    if (!el) return
+    const observer = new ResizeObserver(([entry]) => { if (entry.contentRect.width && entry.contentRect.height) setSize({ w: entry.contentRect.width, h: entry.contentRect.height }) })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    const el = viewport.current
+    if (!el) return
+    function wheel(e: WheelEvent) {
+      e.preventDefault()
+      const box = el!.getBoundingClientRect()
+      const rx = (e.clientX - box.left) / box.width - .5, ry = (e.clientY - box.top) / box.height - .5
+      setCamera(old => {
+        const v = old || base; const w = Math.max(3, Math.min(Math.max(1600, base.w), v.w * Math.exp(Math.max(-110, Math.min(110, e.deltaY)) * (e.ctrlKey ? .012 : .0025))))
+        return { w, x: v.x + rx * (v.w - w), y: v.y + ry * (v.w - w) / ratio }
+      })
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [base, ratio])
+  function zoom(factor: number) {
+    setCamera(old => { const v = old || base; return { ...v, w: Math.max(3, Math.min(Math.max(1600, base.w), v.w * factor)) } })
+  }
+  function down(e: PointerEvent<SVGSVGElement>) {
+    if (e.button !== 0) return
+    suppress.current = false
+    drag.current = { x: e.clientX, y: e.clientY, at: view, moved: false }
+  }
+  function move(e: PointerEvent<SVGSVGElement>) {
+    const d = drag.current
+    if (!d || (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5)) return
+    if (!d.moved) { d.moved = true; e.currentTarget.setPointerCapture(e.pointerId); setDragging(true); setHover(null) }
+    const s = d.at.w / size.w
+    setCamera({ ...d.at, x: Math.max(-100, Math.min(1300, d.at.x - (e.clientX - d.x) * s)), y: Math.max(-80, Math.min(690, d.at.y - (e.clientY - d.y) * s)) })
+  }
+  function end() { suppress.current = !!drag.current?.moved; drag.current = null; setDragging(false) }
+  function mapKeys(e: KeyboardEvent) {
+    if (e.key === '+' || e.key === '=') { e.preventDefault(); zoom(.72) }
+    else if (e.key === '-') { e.preventDefault(); zoom(1.38) }
+    else if (e.key.startsWith('Arrow')) {
+      e.preventDefault()
+      setCamera({ ...view, x: view.x + (e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0) * view.w * .13, y: view.y + (e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0) * h * .13 })
+    }
+  }
+  function hitProps(c: Country) {
+    return { onClick: () => { if (!suppress.current) { setHover(null); setCamera(null); onSelect(c) } }, onPointerEnter: () => { if (!drag.current?.moved) setHover(c) }, onPointerLeave: () => setHover(old => old?.id === c.id ? null : old) }
+  }
+  const micro = countries.filter(c => c.area < 10)
+  return <div ref={viewport} className={`relative isolate overflow-hidden bg-[#dfebf0] ${selected ? 'h-[310px] lg:h-auto lg:min-h-[596px]' : 'h-[390px] sm:h-[455px] xl:h-[clamp(470px,57vh,660px)]'}`}>
+    <svg tabIndex={0} role="group" aria-label="Interactive world map. Use arrow keys to pan, plus or minus to zoom, or use country search to select a country." className={`absolute inset-0 size-full touch-none outline-offset-[-4px]! ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`} viewBox={`${view.x - view.w / 2} ${view.y - h / 2} ${view.w} ${h}`} onKeyDown={mapKeys} onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onPointerLeave={() => { if (drag.current && !drag.current.moved) drag.current = null; setHover(null) }}>
+      <defs><radialGradient id="water"><stop stopColor="#edf5f7"/><stop offset="1" stopColor="#dcebf0"/></radialGradient></defs>
+      <rect x="-2500" y="-5000" width="6200" height="11000" fill="url(#water)" pointerEvents="none"/>
+      <g fill="none" stroke="#b3cdd7" strokeWidth=".65" opacity=".62" pointerEvents="none">{graticules.map((d, i) => <path key={i} d={d} vectorEffect="non-scaling-stroke"/>)}</g>
+      {countries.map((c, i) => <path key={c.id} d={c.path} fillRule="evenodd" vectorEffect="non-scaling-stroke" strokeLinejoin="round" stroke={c.id === selected?.id ? '#147167' : c.id === hover?.id ? '#278c80' : '#9eafaa'} strokeWidth={c.id === selected?.id ? 1.5 : .72} fill={c.id === selected?.id ? '#8bcdb4' : c.id === hover?.id ? '#bfe0d2' : landColors[i % landColors.length]} className={dragging ? undefined : 'cursor-pointer'} {...hitProps(c)}/>)}
+      {micro.map(c => <circle key={c.id} cx={c.center[0]} cy={c.center[1]} r={Math.max(.28, Math.min(4.4, 5 * scale))} fill={selected?.id === c.id || hover?.id === c.id ? '#087568' : '#5d8078'} opacity={selected && selected.id !== c.id ? .45 : .85} className={dragging ? undefined : 'cursor-pointer'} {...hitProps(c)}/>)}
+      {!selected && view.w > 720 && <g pointerEvents="none">{mapLabels.map(([name, lon, lat], i) => {
+        const [x, y] = project(lon, lat)
+        return <text key={`${name}${lon}`} x={x} y={y} textAnchor="middle" fill={i < 6 ? '#49645e' : '#4c7284'} fontSize={i < 6 ? 10 : 9} fontWeight={i < 6 ? 800 : 600} letterSpacing={i < 6 ? 2.1 : 2.6} fontStyle={i < 6 ? 'normal' : 'italic'}>{name}</text>
+      })}</g>}
+      {selected && <g pointerEvents="none"><circle cx={selected.center[0]} cy={selected.center[1]} r={scale * 9} fill="#ffffff" stroke="#09675e" strokeWidth={scale * 1.5}/><circle cx={selected.center[0]} cy={selected.center[1]} r={scale * 4} fill="#09675e"/></g>}
+    </svg>
+    <div className="pointer-events-none absolute left-4 top-4 flex min-h-10 items-center gap-2.5 rounded-lg border border-[#d5e3e7] bg-white px-3 text-sm font-bold shadow-sm sm:left-5 sm:top-5"><span className="text-accent"><Icon name={selected ? 'pin' : 'layers'} size={17}/></span>{selected ? selected.name : 'World map'}</div>
+    <div className="absolute right-4 top-4 flex flex-col gap-2 sm:right-5 sm:top-5">
+      <div className="overflow-hidden rounded-lg border border-[#d5e3e7] bg-white shadow-sm">
+        <button onClick={() => zoom(.72)} className="grid size-11 place-items-center hover:bg-mint" aria-label="Zoom in" title="Zoom in"><Icon name="plus" size={18}/></button>
+        <button onClick={() => zoom(1.38)} className="grid size-11 place-items-center border-t border-line hover:bg-mint" aria-label="Zoom out" title="Zoom out"><Icon name="minus" size={18}/></button>
+      </div>
+      <button onClick={() => setCamera(null)} className="grid size-11 place-items-center rounded-lg border border-[#d5e3e7] bg-white shadow-sm hover:bg-mint" aria-label="Reset map view" title="Reset map view"><Icon name="focus" size={18}/></button>
+    </div>
+    <div className="pointer-events-none absolute bottom-4 left-4 flex items-center gap-2 rounded-md border border-[#d5e3e7] bg-white px-2.5 py-1.5 text-sm text-muted sm:bottom-5 sm:left-5"><span className={`size-3 rounded-[3px] border ${selected ? 'border-[#147167] bg-[#8bcdb4]' : 'border-[#8fa6a0] bg-[#edf3ed]'}`}/>{selected ? 'Selected country' : 'Political borders'}</div>
+    {hover && !dragging && <div className="pointer-events-none absolute bottom-17 left-1/2 max-w-[75%] -translate-x-1/2 rounded-lg bg-[#15393d] px-3.5 py-2 text-center text-sm font-bold text-white shadow-lg">{hover.name}</div>}
+    <div className="pointer-events-none absolute bottom-4 right-4 text-xs font-bold text-[#43616e] sm:bottom-5 sm:right-5">Natural Earth</div>
+  </div>
+}
+
+const indicators: { name: string; note: string; source: string; icon: IconName; url: string }[] = [
+  { name: 'Real GDP', note: 'Constant 2015 US dollars', source: 'World Bank', icon: 'gdp', url: 'https://data.worldbank.org/indicator/NY.GDP.MKTP.KD' },
+  { name: 'Total factor productivity', note: 'Index, 2021 = 1', source: 'Penn World Table 11.0', icon: 'trend', url: 'https://doi.org/10.34894/FABVLR' },
+  { name: 'Unemployment', note: '% of labor force · ILO estimate', source: 'World Bank', icon: 'people', url: 'https://data.worldbank.org/indicator/SL.UEM.TOTL.ZS' },
+  { name: 'Inflation', note: 'Consumer prices · annual %', source: 'World Bank', icon: 'percent', url: 'https://data.worldbank.org/indicator/FP.CPI.TOTL.ZG' },
+]
+function valueText(value: number, i: number) {
+  if (i === 0) return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 2 }).format(value)
+  return i === 1 ? value.toFixed(3) : `${value.toFixed(1)}%`
+}
+function Sparkline({ values }: { values: number[][] }) {
+  if (values.length < 2) return null
+  const ys = values.map(p => p[1]), low = Math.min(...ys), high = Math.max(...ys)
+  const points = values.map(([year, v]) => `${2 + (year - values[0][0]) / (values.at(-1)![0] - values[0][0]) * 70},${high === low ? 16 : 27 - (v - low) / (high - low) * 23}`)
+  return <svg viewBox="0 0 74 31" width="74" height="31" className="max-w-[24%] shrink-0" aria-hidden="true"><path d={`M${points.join('L')}L72,31L2,31Z`} fill="#e4f4ed"/><path d={`M${points.join('L')}`} stroke="#268777" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>
+}
+function CountryPanel({ country, onClose, onReport }: { country: Country; onClose: () => void; onReport: () => void }) {
+  return <section aria-label={`${country.name} economic data`} className="flex min-w-0 flex-col bg-white px-5 py-5 sm:px-8 sm:py-7 lg:px-9">
+    <div className="flex flex-col-reverse items-start justify-between gap-3 border-b border-line pb-5 sm:flex-row">
+      <div className="flex min-w-0 items-center gap-4"><span aria-hidden="true" className="grid min-h-13 min-w-13 shrink-0 place-items-center rounded-xl border border-line bg-canvas text-3xl">{flag(country)}</span><div><div className="text-xs font-bold uppercase tracking-[0.13em] text-accent">Country profile</div><h2 className="mt-1 font-display text-2xl font-extrabold leading-tight tracking-[-0.04em] sm:text-[34px]">{country.name}</h2><p className="mt-1 text-sm text-muted">{country.subregion} <span aria-hidden="true">·</span> {country.id}</p></div></div>
+      <button onClick={onClose} className={`${plainButton} shrink-0`}><Icon name="back" size={17}/>Back to world map</button>
+    </div>
+    <div className="pt-5"><h3 className="font-display text-[22px] font-extrabold tracking-tight">Economic data</h3><p className="mt-1 text-sm text-muted">Latest available observations for each indicator.</p></div>
+    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      {indicators.map((m, i) => {
+        const values = country.metrics[i], latest = values.at(-1)
+        return <div key={m.name} className="min-w-0 rounded-xl border border-line p-3.5 sm:p-4"><div className="flex items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-accent"><Icon name={m.icon} size={17}/></span><h4 className="text-sm font-bold">{m.name}</h4></div><div className="mt-3 flex items-end justify-between gap-2"><div><div className="font-display text-[24px] font-extrabold leading-tight tracking-[-0.04em]">{latest ? valueText(latest[1], i) : '—'}</div><p className="mt-1 text-sm text-muted">{latest ? `${m.note} · ${latest[0]}` : 'No data in this snapshot'}</p></div><Sparkline values={values}/></div></div>
+      })}
+    </div>
+    <div className="mt-auto flex flex-wrap items-center justify-between gap-4 pt-5"><p className="flex items-center gap-2 text-sm text-muted"><Icon name="info" size={17}/> World Bank & Penn World Table</p><button onClick={onReport} className={`${primaryButton} ml-auto`}><Icon name="file" size={18}/>Generate Report<Icon name="arrow" size={17}/></button></div>
+  </section>
+}
+
+const sectionNames = ['Executive summary', 'Economic indicators', 'Risk considerations', 'Sources & methodology'] as const
+type Section = typeof sectionNames[number]
+const dateLabel = (date: Date) => new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric' }).format(date)
+function memoText(country: Country): Record<Section, string[]> {
+  const [gdp, tfp, unemployment, inflation] = country.metrics.map(values => values.at(-1))
+  const brief = [
+    gdp && `real GDP of ${valueText(gdp[1], 0)} in ${gdp[0]}`,
+    tfp && `a productivity index of ${valueText(tfp[1], 1)} in ${tfp[0]}`,
+    unemployment && `unemployment of ${valueText(unemployment[1], 2)} in ${unemployment[0]}`,
+    inflation && `inflation of ${valueText(inflation[1], 3)} in ${inflation[0]}`,
+  ].filter((s): s is string => !!s)
+  return {
+    'Executive summary': [`This memo summarizes the available macroeconomic indicators for ${country.name} (${country.subregion}). ${brief.length ? `The latest observations include ${new Intl.ListFormat('en', { type: 'conjunction' }).format(brief)}.` : 'The bundled sources do not have observations for the selected indicators.'} This is a data snapshot, not an overall country risk rating.`],
+    'Economic indicators': indicators.map((m, i) => { const v = country.metrics[i].at(-1); return `${m.name}: ${v ? `${valueText(v[1], i)} (${v[0]}; ${m.note})` : 'Not available'}.` }),
+    'Risk considerations': [
+      inflation ? `Price stability: Consumer prices changed ${valueText(inflation[1], 3)} in ${inflation[0]}. Check the latest release and distinguish persistent inflation from temporary shocks.` : 'Price stability: No inflation observation is available in this snapshot. Check the national statistics office.',
+      unemployment ? `Labor market: Unemployment was ${valueText(unemployment[1], 2)} in ${unemployment[0]}. Compare with participation and employment trends before drawing conclusions.` : 'Labor market: No unemployment observation is available in this snapshot. Verify coverage with national labor statistics.',
+      'Scope: These indicators do not cover political stability, sovereign debt, exchange rates, or external financing. Assess those separately before making a decision.',
+    ],
+    'Sources & methodology': [
+      'World Bank, World Development Indicators: GDP in constant 2015 US dollars (NY.GDP.MKTP.KD); modeled ILO unemployment (SL.UEM.TOTL.ZS); consumer price inflation (FP.CPI.TOTL.ZG).',
+      'Penn World Table 11.0 (doi:10.34894/FABVLR): total factor productivity at constant national prices, indexed to 2021 = 1 (rtfpna).',
+      'Each indicator uses the latest observation in the bundled dataset. Years may differ, and missing observations are not imputed.',
+    ],
+  }
+}
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
+function download(name: string, content: string, type: string) {
+  const url = URL.createObjectURL(new Blob([content], { type }))
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+function Report({ country, onBack }: { country: Country; onBack: () => void }) {
+  const [order, setOrder] = useState<Section[]>([...sectionNames])
+  const [over, setOver] = useState<Section | null>(null)
+  const [menu, setMenu] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [message, setMessage] = useState('')
+  const [date] = useState(() => new Date())
+  const dragged = useRef<Section | null>(null)
+  const exportButton = useRef<HTMLButtonElement>(null)
+  const firstOption = useRef<HTMLButtonElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const sections = memoText(country)
+  useEffect(() => { heading.current?.focus() }, [])
+  useEffect(() => { if (menu) firstOption.current?.focus() }, [menu])
+  function reorder(from: Section, to: Section) {
+    if (from === to) return
+    setOrder(list => { const next = list.filter(item => item !== from); next.splice(list.indexOf(to), 0, from); return next })
+    setMessage(`${from} reordered.`)
+  }
+  function closeMenu() { setMenu(false); exportButton.current?.focus() }
+  async function exportReport(format: 'pdf' | 'doc' | 'json') {
+    closeMenu(); setExporting(true); setMessage('')
+    const name = `country-risk-${country.id.toLowerCase()}`
+    try {
+      if (format === 'json') {
+        download(`${name}.json`, JSON.stringify({ country: country.name, iso3: country.id, generatedAt: date.toISOString(), sections: order.map(title => ({ title, content: sections[title] })), indicators: indicators.map((m, i) => { const latest = country.metrics[i].at(-1); return { name: m.name, units: m.note, source: m.source, sourceUrl: m.url, year: latest?.[0] ?? null, value: latest?.[1] ?? null } }) }, null, 2), 'application/json')
+      } else if (format === 'doc') {
+        const docBody = order.map((s, i) => `<h2>${i + 1}. ${escapeHtml(s)}</h2>${sections[s].map(t => `<p>${escapeHtml(t)}</p>`).join('')}`).join('')
+        download(`${name}.doc`, `\ufeff<html lang="en"><head><meta charset="utf-8"><title>Country Risk Memo</title><style>body{font:11pt Calibri;color:#152b39}h1,h2{color:#09675e}</style></head><body><p>ATLAS RISK / COUNTRY RISK MEMO</p><h1>${escapeHtml(country.name)}</h1><p>${escapeHtml(country.subregion)} &middot; ${dateLabel(date)}</p>${docBody}</body></html>`, 'application/msword;charset=utf-8')
+      } else {
+        const { jsPDF } = await import('jspdf')
+        const pdf = new jsPDF()
+        pdf.setProperties({ title: `Country Risk Memo: ${country.name}`, author: 'AtlasRisk' })
+        let y = 23
+        const text = (content: string, size: number, bold = false) => {
+          pdf.setFont('helvetica', bold ? 'bold' : 'normal'); pdf.setFontSize(size)
+          const lines: string[] = pdf.splitTextToSize(content.replace(/—/g, '-'), 168)
+          const lineHeight = size * .46
+          for (const line of lines) { if (y > 270) { pdf.addPage(); y = 22 }; pdf.text(line, 21, y); y += lineHeight }
+          y += 3
+        }
+        pdf.setTextColor('#09675e'); text('ATLAS RISK / COUNTRY RISK MEMO', 10, true); y += 3
+        pdf.setTextColor('#152b39'); text(country.name, 30, true); text(`${country.subregion}  |  ${dateLabel(date)}`, 11); y += 3
+        order.forEach((s, i) => { if (y > 250) { pdf.addPage(); y = 22 }; pdf.setTextColor('#09675e'); text(`${i + 1}. ${s}`, 13, true); pdf.setTextColor('#152b39'); sections[s].forEach(p => text(p, 10)); y += 3 })
+        pdf.save(`${name}.pdf`)
+      }
+      setMessage(`${format.toUpperCase()} export ready.`)
+    } catch { setMessage('Export failed. Please try again.') }
+    finally { setExporting(false) }
+  }
+  return <main className="flex min-h-dvh flex-col">
+    <header className="border-b border-line bg-white"><div className="mx-auto flex min-h-[69px] max-w-[1700px] flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-9"><Brand/><button className={plainButton} onClick={onBack}><Icon name="back" size={17}/>Back to map</button></div></header>
+    <div className="flex flex-1 flex-col lg:grid lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[350px_minmax(0,1fr)]">
+      <aside className="flex flex-col border-b border-line bg-white p-5 sm:p-7 lg:border-r lg:border-b-0">
+        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.15em] text-accent"><Icon name="file" size={17}/> Memo workspace</div>
+        <h1 ref={heading} tabIndex={-1} className="mt-2 font-display text-[27px] font-extrabold tracking-tight">Report preview</h1>
+        <p className="mt-2 text-sm leading-relaxed text-muted">Drag sections or use the arrows to change their order in the memo.</p>
+        <ol className="mt-6 grid gap-2">
+          {order.map((s, i) => <li key={s} draggable onDragStart={e => { dragged.current = s; e.dataTransfer.setData('text/plain', s); e.dataTransfer.effectAllowed = 'move' }} onDragOver={e => { if (dragged.current) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver(s) } }} onDrop={e => { e.preventDefault(); if (dragged.current) reorder(dragged.current, s); dragged.current = null; setOver(null) }} onDragEnd={() => { dragged.current = null; setOver(null) }} className={`flex min-w-0 cursor-grab items-center gap-2 rounded-lg border pl-2.5 ${over === s ? 'border-accent bg-mint' : 'border-line bg-canvas'}`}><span className="text-muted"><Icon name="grip" size={17}/></span><span className="flex-1 py-2 text-sm font-bold">{s}</span><div className="flex shrink-0"><button aria-label={`Move ${s} up`} disabled={!i} onClick={() => reorder(s, order[i - 1])} className="grid size-11 place-items-center rounded-md hover:bg-mint disabled:text-[#82949c]"><Icon name="up" size={17}/></button><button aria-label={`Move ${s} down`} disabled={i === order.length - 1} onClick={() => reorder(s, order[i + 1])} className="grid size-11 place-items-center rounded-md hover:bg-mint disabled:text-[#82949c]"><Icon name="chevron" size={17}/></button></div></li>)}
+        </ol>
+        <div className="relative mt-auto pt-7" onKeyDown={e => { if (e.key === 'Escape' && menu) { e.preventDefault(); closeMenu() } }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false) }}>
+          {menu && <div id="export-formats" role="group" aria-label="Export formats" className="absolute inset-x-0 bottom-full z-10 mb-2 rounded-xl border border-line bg-white p-2 shadow-lg"><div className="px-2 py-1 text-xs font-bold uppercase tracking-[0.12em] text-muted">File format</div>{([['pdf', 'PDF document'], ['doc', 'Word document (.doc)'], ['json', 'JSON file']] as const).map(([ext, label], i) => <button ref={i === 0 ? firstOption : undefined} key={ext} onClick={() => void exportReport(ext)} className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm font-bold hover:bg-mint"><Icon name="file" size={17}/>{label}</button>)}</div>}
+          <button ref={exportButton} disabled={exporting} aria-expanded={menu} aria-controls={menu ? 'export-formats' : undefined} onClick={() => setMenu(!menu)} className={`${primaryButton} w-full disabled:opacity-75`}><Icon name="download" size={18}/>{exporting ? 'Exporting…' : 'Export'}<span className="ml-auto"><Icon name={menu ? 'up' : 'chevron'} size={17}/></span></button>
+          <p aria-live="polite" className="mt-2 min-h-5 text-sm text-muted">{message}</p>
+        </div>
+      </aside>
+      <section aria-label="Report document preview" className="min-w-0 bg-[#edf2f3] px-4 py-6 sm:px-8 lg:px-12 lg:py-8">
+        <div className="mx-auto max-w-[820px]"><div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted"><span className="font-bold">Document preview</span><span>{order.length} sections</span></div>
+          <article className="rounded-sm border border-line bg-white px-5 py-7 shadow-[0_6px_20px_#15343c0c] sm:px-10 sm:py-10 lg:px-13">
+            <div className="border-b-2 border-accent pb-6"><div className="text-xs font-bold uppercase tracking-[0.16em] text-accent">AtlasRisk / Country risk memo</div><h2 className="mt-2 font-display text-[clamp(2rem,5vw,3.4rem)] font-extrabold leading-tight tracking-[-0.055em]">{country.name}</h2><p className="mt-2 text-sm text-muted">{country.subregion} · {dateLabel(date)}</p></div>
+            {order.map((s, i) => <section key={s} className="border-b border-line py-5 last:border-b-0"><h3 className="mb-3 flex gap-3 font-display text-[19px] font-extrabold"><span className="text-accent">{String(i + 1).padStart(2, '0')}</span>{s}</h3>
+              {s === 'Economic indicators' ? <dl className="divide-y divide-line">{indicators.map((m, j) => { const v = country.metrics[j].at(-1); return <div key={m.name} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 py-2 text-sm"><div><dt className="font-bold">{m.name}</dt><dd className="text-muted">{m.note}</dd></div><dd className="text-right font-bold">{v ? <>{valueText(v[1], j)} <span className="block font-normal text-muted sm:inline">({v[0]})</span></> : 'Not available'}</dd></div> })}</dl> : sections[s].map(text => <p key={text} className="mb-2 text-sm leading-[1.7] text-muted last:mb-0">{text}</p>)}
+            </section>)}
+          </article>
+        </div>
+      </section>
+    </div>
+  </main>
+}
+
+function SourceLink({ href, children }: { href: string; children: ReactNode }) {
+  return <a className="inline-flex min-h-11 items-center gap-1.5 rounded font-bold text-[#3f5d68] hover:underline" href={href} target="_blank" rel="noreferrer">{children}<Icon name="external" size={13}/></a>
+}
+
+export default function App() {
+  const [selected, setSelected] = useState<Country | null>(null)
+  const [report, setReport] = useState(false)
+  const [mapVersion, setMapVersion] = useState(0)
+  const explorerHeading = useRef<HTMLHeadingElement>(null)
+  function select(country: Country | null) { setSelected(country); setMapVersion(v => v + 1) }
+  function returnToWorldMap() {
+    select(null)
+    explorerHeading.current?.focus({ preventScroll: true })
+    window.scrollTo(0, 0)
+  }
+  function switchView(next: boolean) { setReport(next); window.scrollTo(0, 0) }
+  if (report && selected) return <Report country={selected} onBack={() => switchView(false)}/>
+  return <div className="flex min-h-dvh flex-col">
+    <header className="border-b border-[#e3ebed] bg-white">
+      <div className="mx-auto flex min-h-[69px] max-w-[1700px] items-center justify-between gap-4 px-4 sm:px-8 lg:px-12">
+        <Brand/>
+        <div className="flex h-[69px] items-center gap-3 sm:gap-6"><span className="hidden h-full items-center gap-2 border-b-2 border-accent px-1 pt-0.5 text-sm font-bold text-accent sm:flex" aria-current="page"><Icon name="globe" size={17}/> Explore map</span><span className="inline-flex items-center gap-2 rounded-full border border-[#d7e8e0] bg-[#eef7f3] px-2.5 py-1.5 text-xs font-bold text-[#245b50]"><span className="size-1.5 rounded-full bg-[#27816d]"/> Research workspace</span></div>
+      </div>
+    </header>
+    <main className="mx-auto w-full max-w-[1700px] flex-1 px-4 sm:px-8 lg:px-12">
+      <div className="flex flex-col gap-4 pb-6 pt-7 sm:flex-row sm:items-end sm:justify-between sm:gap-6 lg:pb-7 lg:pt-9">
+        <div><div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.19em] text-accent"><span className="h-px w-5 bg-accent"/> Global intelligence</div><h1 ref={explorerHeading} tabIndex={-1} className="mt-2 font-display text-[clamp(2rem,4vw,3.1rem)] font-extrabold leading-[1.12] tracking-[-0.058em]">Country Risk Explorer</h1><p className="mt-3 max-w-[610px] text-[15px] leading-relaxed text-muted sm:text-base">Explore economic indicators and build a country risk memo.</p></div>
+        <Search selected={selected} onSelect={select}/>
+      </div>
+      <div className={`overflow-hidden rounded-2xl border border-[#cfdee2] bg-white shadow-[0_3px_10px_#15333e0a] ${selected ? 'grid lg:grid-cols-[minmax(0,1fr)_minmax(0,3fr)]' : ''}`}>
+        <WorldMap key={mapVersion} selected={selected} onSelect={select}/>
+        {selected ? <CountryPanel country={selected} onClose={returnToWorldMap} onReport={() => switchView(true)}/> : <div className="flex min-h-[53px] flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-[#dce6e8] px-4 py-2.5 text-sm text-muted sm:px-5"><span className="flex items-center gap-2"><Icon name="cursor" size={17}/> Select a country on the map to get started</span><span className="hidden items-center gap-2 sm:flex"><Icon name="info" size={16}/> Drag to pan <span aria-hidden="true">·</span> Scroll to zoom</span></div>}
+      </div>
+      {!selected && <div className="flex flex-wrap items-center gap-2.5 py-5 sm:gap-3"><span className="mr-1 text-xs font-extrabold uppercase tracking-[0.14em] text-muted">Quick explore</span>{featured.map(c => <button key={c.id} onClick={() => select(c)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-line bg-white px-3 text-sm font-bold shadow-[0_1px_2px_#15333e08] hover:border-[#91bdb2] hover:bg-mint"><span aria-hidden="true" className="text-base">{flag(c)}</span>{c.name}</button>)}</div>}
+    </main>
+    <footer className="mx-auto mt-2 flex w-full max-w-[1700px] flex-wrap items-center justify-between gap-x-4 px-4 pb-3 text-sm text-muted sm:px-8 lg:px-12">
+      <span>Economic data snapshot <span aria-hidden="true">·</span> Years vary by indicator</span>
+      <div className="flex flex-wrap items-center gap-x-3"><SourceLink href="https://data.worldbank.org/">World Bank</SourceLink><span aria-hidden="true">·</span><SourceLink href="https://doi.org/10.34894/FABVLR">Penn World Table</SourceLink></div>
+    </footer>
+  </div>
+}
