@@ -236,7 +236,10 @@ function tickText(value: number, i: number) {
   const text = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2, ...(i === 0 && { style: 'currency', currency: 'USD' }) }).format(value)
   return i === 0 ? text : `${text}%`
 }
-function TrendChart({ values, i }: { values: number[][]; i: number }) {
+// Year-over-year change, only where the previous year is also available.
+const growth = (values: number[][]) => values.flatMap((p, n) => n && p[0] === values[n - 1][0] + 1 ? [[p[0], (p[1] / values[n - 1][1] - 1) * 100]] : [])
+const growthFormat = 3 // same percent formatting as inflation
+function TrendChart({ values, i, name = indicators[i].name }: { values: number[][]; i: number; name?: string }) {
   const [year, setYear] = useState<number | null>(null)
   if (!values.length) return null
   const ticks = axisTicks(values), low = ticks[0], high = ticks.at(-1)!
@@ -252,7 +255,7 @@ function TrendChart({ values, i }: { values: number[][]; i: number }) {
     setYear(values.reduce((best, p) => Math.abs(p[0] - target) < Math.abs(best[0] - target) ? p : best)[0])
   }
   return <div className="mt-4 pl-13 pr-2 text-xs tabular-nums text-muted">
-    <div role="img" aria-label={`${indicators[i].name}, ${values[0][0]} to ${values.at(-1)![0]}. All values are in the data table below.`} onPointerMove={track} onPointerDown={track} onPointerLeave={() => setYear(null)} className="relative h-32 touch-pan-y">
+    <div role="img" aria-label={`${name}, ${values[0][0]} to ${values.at(-1)![0]}. All values are in the data table below.`} onPointerMove={track} onPointerDown={track} onPointerLeave={() => setYear(null)} className="relative h-32 touch-pan-y">
       {ticks.map(t => <div key={t} className={`absolute inset-x-0 border-t ${t === 0 ? 'border-[#a9bcc2]' : 'border-[#e8eff0]'}`} style={{ top: `${y(t)}%` }}><span className="absolute right-full -translate-y-1/2 whitespace-nowrap pr-2">{tickText(t, i)}</span></div>)}
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible" aria-hidden="true">
         {runs.filter(run => run.length > 1).map(run => {
@@ -271,13 +274,17 @@ function TrendChart({ values, i }: { values: number[][]; i: number }) {
   </div>
 }
 function TrendTable({ country }: { country: Country }) {
-  const series = trends.map(i => new Map(country.metrics[i].map(p => [p[0], p[1]])))
+  const [gdp, inflation, unemployment] = trends.map(i => country.metrics[i])
+  const columns = [
+    { name: 'Real GDP', i: 0, values: gdp }, { name: 'GDP growth', i: growthFormat, values: growth(gdp) },
+    { name: 'Inflation', i: 3, values: inflation }, { name: 'Unemployment', i: 2, values: unemployment },
+  ].map(c => ({ ...c, byYear: new Map(c.values.map(p => [p[0], p[1]])) }))
   return <details className="mt-3 rounded-xl border border-line">
     <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-bold">View data table</summary>
     <div className="max-h-80 overflow-auto border-t border-line" tabIndex={0} role="region" aria-label="Annual data table">
       <table className="w-full text-right text-sm tabular-nums">
-        <thead className="sticky top-0 bg-canvas"><tr><th scope="col" className="px-4 py-2 text-left">Year</th>{trends.map(i => <th scope="col" key={i} className="px-4 py-2">{indicators[i].name}</th>)}</tr></thead>
-        <tbody className="divide-y divide-line">{Array.from({ length: lastYear - firstYear + 1 }, (_, n) => lastYear - n).map(year => <tr key={year}><th scope="row" className="px-4 py-1.5 text-left font-bold">{year}</th>{trends.map((i, n) => { const v = series[n].get(year); return <td key={i} className="px-4 py-1.5 text-muted">{v === undefined ? '—' : valueText(v, i)}</td> })}</tr>)}</tbody>
+        <thead className="sticky top-0 bg-canvas"><tr><th scope="col" className="px-4 py-2 text-left">Year</th>{columns.map(c => <th scope="col" key={c.name} className="px-2 py-2 last:pr-4 sm:px-4">{c.name}</th>)}</tr></thead>
+        <tbody className="divide-y divide-line">{Array.from({ length: lastYear - firstYear + 1 }, (_, n) => lastYear - n).map(year => <tr key={year}><th scope="row" className="px-4 py-1.5 text-left font-bold">{year}</th>{columns.map(c => { const v = c.byYear.get(year); return <td key={c.name} className="px-2 py-1.5 text-muted last:pr-4 sm:px-4">{v === undefined ? '—' : valueText(v, c.i)}</td> })}</tr>)}</tbody>
       </table>
     </div>
   </details>
@@ -292,7 +299,10 @@ function CountryPanel({ country, onClose, onReport }: { country: Country; onClos
     <div className="mt-4 grid gap-3 sm:grid-cols-2">
       {[...trends, 1].map(i => {
         const m = indicators[i], values = country.metrics[i], latest = values.at(-1)
-        return <div key={m.name} className={`min-w-0 rounded-xl border border-line p-3.5 sm:p-4 ${i < 2 ? 'sm:col-span-2' : ''}`}><div className="flex items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-accent"><Icon name={m.icon} size={17}/></span><h4 className="text-sm font-bold">{m.name}</h4></div><div className="mt-3 flex items-end justify-between gap-2"><div><div className="font-display text-[24px] font-extrabold leading-tight tracking-[-0.04em]">{latest ? valueText(latest[1], i) : '—'}</div><p className="mt-1 text-sm text-muted">{latest ? `${m.note} · ${latest[0]}` : 'No data in this snapshot'}</p></div>{i === 1 && <Sparkline values={values}/>}</div>{i !== 1 && <TrendChart values={values} i={i}/>}</div>
+        return <div key={m.name} className={`min-w-0 rounded-xl border border-line p-3.5 sm:p-4 ${i < 2 ? 'sm:col-span-2' : ''}`}><div className="flex items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-accent"><Icon name={m.icon} size={17}/></span><h4 className="text-sm font-bold">{m.name}</h4></div><div className="mt-3 flex items-end justify-between gap-2"><div><div className="font-display text-[24px] font-extrabold leading-tight tracking-[-0.04em]">{latest ? valueText(latest[1], i) : '—'}</div><p className="mt-1 text-sm text-muted">{latest ? `${m.note} · ${latest[0]}` : 'No data in this snapshot'}</p></div>{i === 1 && <Sparkline values={values}/>}</div>{i === 0 && values.length > 0 ? <div className="mt-4 grid gap-x-6 gap-y-5 lg:grid-cols-2">
+          <div className="min-w-0"><h5 className="text-sm font-bold">Total output</h5><TrendChart values={values} i={0} name="Real GDP"/></div>
+          <div className="min-w-0"><h5 className="text-sm font-bold">Annual growth</h5><TrendChart values={growth(values)} i={growthFormat} name="Real GDP growth"/></div>
+        </div> : i !== 1 && <TrendChart values={values} i={i}/>}</div>
       })}
     </div>
     <TrendTable country={country}/>
