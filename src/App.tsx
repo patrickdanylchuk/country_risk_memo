@@ -223,19 +223,79 @@ function Sparkline({ values }: { values: number[][] }) {
   const points = values.map(([year, v]) => `${2 + (year - values[0][0]) / (values.at(-1)![0] - values[0][0]) * 70},${high === low ? 16 : 27 - (v - low) / (high - low) * 23}`)
   return <svg viewBox="0 0 74 31" width="74" height="31" className="max-w-[24%] shrink-0" aria-hidden="true"><path d={`M${points.join('L')}L72,31L2,31Z`} fill="#e4f4ed"/><path d={`M${points.join('L')}`} stroke="#268777" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>
 }
+const firstYear = 1996, lastYear = 2025
+const trends = [0, 3, 2]
+function axisTicks(values: number[][]) {
+  const ys = values.map(p => p[1]), low = Math.min(0, ...ys), high = Math.max(0, ...ys)
+  const rough = (high - low || 1) / 3, power = 10 ** Math.floor(Math.log10(rough))
+  const step = [1, 2, 2.5, 5, 10].map(n => n * power).find(n => n >= rough) ?? 10 * power
+  const from = Math.floor(low / step), to = Math.max(from + 1, Math.ceil(high / step))
+  return Array.from({ length: to - from + 1 }, (_, i) => (from + i) * step)
+}
+function tickText(value: number, i: number) {
+  const text = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2, ...(i === 0 && { style: 'currency', currency: 'USD' }) }).format(value)
+  return i === 0 ? text : `${text}%`
+}
+function TrendChart({ values, i }: { values: number[][]; i: number }) {
+  const [year, setYear] = useState<number | null>(null)
+  if (!values.length) return null
+  const ticks = axisTicks(values), low = ticks[0], high = ticks.at(-1)!
+  const x = (y: number) => (y - firstYear) / (lastYear - firstYear) * 100
+  const y = (v: number) => (high - v) / (high - low) * 100
+  // Split on missing years so gaps in the source data are not drawn as a trend.
+  const runs: number[][][] = []
+  values.forEach((p, n) => { if (n && p[0] === values[n - 1][0] + 1) runs.at(-1)!.push(p); else runs.push([p]) })
+  const active = year === null ? null : values.find(p => p[0] === year)
+  function track(e: PointerEvent<HTMLDivElement>) {
+    const box = e.currentTarget.getBoundingClientRect()
+    const target = firstYear + (e.clientX - box.left) / box.width * (lastYear - firstYear)
+    setYear(values.reduce((best, p) => Math.abs(p[0] - target) < Math.abs(best[0] - target) ? p : best)[0])
+  }
+  return <div className="mt-4 pl-13 pr-2 text-xs tabular-nums text-muted">
+    <div role="img" aria-label={`${indicators[i].name}, ${values[0][0]} to ${values.at(-1)![0]}. All values are in the data table below.`} onPointerMove={track} onPointerDown={track} onPointerLeave={() => setYear(null)} className="relative h-32 touch-pan-y">
+      {ticks.map(t => <div key={t} className={`absolute inset-x-0 border-t ${t === 0 ? 'border-[#a9bcc2]' : 'border-[#e8eff0]'}`} style={{ top: `${y(t)}%` }}><span className="absolute right-full -translate-y-1/2 whitespace-nowrap pr-2">{tickText(t, i)}</span></div>)}
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible" aria-hidden="true">
+        {runs.filter(run => run.length > 1).map(run => {
+          const line = run.map(p => `${x(p[0])},${y(p[1])}`).join('L')
+          return <g key={run[0][0]}><path d={`M${line}L${x(run.at(-1)![0])},${y(0)}L${x(run[0][0])},${y(0)}Z`} fill="#268777" fillOpacity=".1"/><path d={`M${line}`} stroke="#268777" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" fill="none"/></g>
+        })}
+      </svg>
+      {runs.filter(run => run.length === 1).map(([p]) => <span key={p[0]} className="absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#268777]" style={{ left: `${x(p[0])}%`, top: `${y(p[1])}%` }}/>)}
+      {active && <div className="pointer-events-none">
+        <span className="absolute inset-y-0 border-l border-[#8aa3aa]" style={{ left: `${x(active[0])}%` }}/>
+        <span className="absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#268777] ring-2 ring-white" style={{ left: `${x(active[0])}%`, top: `${y(active[1])}%` }}/>
+        <span className={`absolute -top-2 z-10 whitespace-nowrap rounded-md bg-[#15393d] px-2.5 py-1.5 text-white shadow-lg ${x(active[0]) > 50 ? '-translate-x-full -ml-2' : 'ml-2'}`} style={{ left: `${x(active[0])}%` }}><strong>{valueText(active[1], i)}</strong> · {active[0]}</span>
+      </div>}
+    </div>
+    <div className="relative mt-2 h-4" aria-hidden="true">{[1996, 2005, 2015, 2025].map(t => <span key={t} className="absolute -translate-x-1/2" style={{ left: `${x(t)}%` }}>{t}</span>)}</div>
+  </div>
+}
+function TrendTable({ country }: { country: Country }) {
+  const series = trends.map(i => new Map(country.metrics[i].map(p => [p[0], p[1]])))
+  return <details className="mt-3 rounded-xl border border-line">
+    <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-bold">View data table</summary>
+    <div className="max-h-80 overflow-auto border-t border-line" tabIndex={0} role="region" aria-label="Annual data table">
+      <table className="w-full text-right text-sm tabular-nums">
+        <thead className="sticky top-0 bg-canvas"><tr><th scope="col" className="px-4 py-2 text-left">Year</th>{trends.map(i => <th scope="col" key={i} className="px-4 py-2">{indicators[i].name}</th>)}</tr></thead>
+        <tbody className="divide-y divide-line">{Array.from({ length: lastYear - firstYear + 1 }, (_, n) => lastYear - n).map(year => <tr key={year}><th scope="row" className="px-4 py-1.5 text-left font-bold">{year}</th>{trends.map((i, n) => { const v = series[n].get(year); return <td key={i} className="px-4 py-1.5 text-muted">{v === undefined ? '—' : valueText(v, i)}</td> })}</tr>)}</tbody>
+      </table>
+    </div>
+  </details>
+}
 function CountryPanel({ country, onClose, onReport }: { country: Country; onClose: () => void; onReport: () => void }) {
   return <section aria-label={`${country.name} economic data`} className="flex min-w-0 flex-col bg-white px-5 py-5 sm:px-8 sm:py-7 lg:px-9">
     <div className="flex flex-col-reverse items-start justify-between gap-3 border-b border-line pb-5 sm:flex-row">
       <div className="flex min-w-0 items-center gap-4"><span aria-hidden="true" className="grid min-h-13 min-w-13 shrink-0 place-items-center rounded-xl border border-line bg-canvas text-3xl">{flag(country)}</span><div><div className="text-xs font-bold uppercase tracking-[0.13em] text-accent">Country profile</div><h2 className="mt-1 font-display text-2xl font-extrabold leading-tight tracking-[-0.04em] sm:text-[34px]">{country.name}</h2><p className="mt-1 text-sm text-muted">{country.subregion} <span aria-hidden="true">·</span> {country.id}</p></div></div>
       <button onClick={onClose} className={`${plainButton} shrink-0`}><Icon name="back" size={17}/>Back to world map</button>
     </div>
-    <div className="pt-5"><h3 className="font-display text-[22px] font-extrabold tracking-tight">Economic data</h3><p className="mt-1 text-sm text-muted">Latest available observations for each indicator.</p></div>
+    <div className="pt-5"><h3 className="font-display text-[22px] font-extrabold tracking-tight">Economic data</h3><p className="mt-1 text-sm text-muted">Annual GDP, inflation, and unemployment, {firstYear}–{lastYear}, with the latest available value for each.</p></div>
     <div className="mt-4 grid gap-3 sm:grid-cols-2">
-      {indicators.map((m, i) => {
-        const values = country.metrics[i], latest = values.at(-1)
-        return <div key={m.name} className="min-w-0 rounded-xl border border-line p-3.5 sm:p-4"><div className="flex items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-accent"><Icon name={m.icon} size={17}/></span><h4 className="text-sm font-bold">{m.name}</h4></div><div className="mt-3 flex items-end justify-between gap-2"><div><div className="font-display text-[24px] font-extrabold leading-tight tracking-[-0.04em]">{latest ? valueText(latest[1], i) : '—'}</div><p className="mt-1 text-sm text-muted">{latest ? `${m.note} · ${latest[0]}` : 'No data in this snapshot'}</p></div><Sparkline values={values}/></div></div>
+      {[...trends, 1].map(i => {
+        const m = indicators[i], values = country.metrics[i], latest = values.at(-1)
+        return <div key={m.name} className={`min-w-0 rounded-xl border border-line p-3.5 sm:p-4 ${i < 2 ? 'sm:col-span-2' : ''}`}><div className="flex items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-accent"><Icon name={m.icon} size={17}/></span><h4 className="text-sm font-bold">{m.name}</h4></div><div className="mt-3 flex items-end justify-between gap-2"><div><div className="font-display text-[24px] font-extrabold leading-tight tracking-[-0.04em]">{latest ? valueText(latest[1], i) : '—'}</div><p className="mt-1 text-sm text-muted">{latest ? `${m.note} · ${latest[0]}` : 'No data in this snapshot'}</p></div>{i === 1 && <Sparkline values={values}/>}</div>{i !== 1 && <TrendChart values={values} i={i}/>}</div>
       })}
     </div>
+    <TrendTable country={country}/>
     <div className="mt-auto flex flex-wrap items-center justify-between gap-4 pt-5"><p className="flex items-center gap-2 text-sm text-muted"><Icon name="info" size={17}/> World Bank & Penn World Table</p><button onClick={onReport} className={`${primaryButton} ml-auto`}><Icon name="file" size={18}/>Generate Report<Icon name="arrow" size={17}/></button></div>
   </section>
 }
