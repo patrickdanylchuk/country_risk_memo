@@ -1,0 +1,10 @@
+{
+  "description": "Explore country risks on an interactive world map, review key economic indicators, and customize and export country risk reports for research and decision-making.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
