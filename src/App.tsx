@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import rawCountries from './data/countries.json'
 import { loadMetrics } from './data/economicData'
 import type { Metrics } from './data/economicData'
@@ -57,8 +58,8 @@ function Search({ selected, onSelect }: { selected: Country | null; onSelect: (c
   return <div ref={wrap} className="relative z-30 w-full sm:w-[328px]" onBlur={e => { if (!wrap.current?.contains(e.relatedTarget)) setOpen(false) }}>
     <div className="flex h-[49px] items-center gap-3 rounded-md border border-line bg-panel px-3.5 text-muted shadow-[0_2px_4px_#0006] focus-within:border-accent">
       <Icon name="search" size={19}/>
-      <input ref={input} value={query} onChange={e => { setQuery(e.target.value); setOpen(true); setActive(-1) }} onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onKeyDown={key} role="combobox" aria-label="Search for a country" aria-autocomplete="list" aria-expanded={open} aria-controls={open ? id : undefined} aria-activedescendant={open && active >= 0 ? `${id}-${active}` : undefined} placeholder="Search for a country…" className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none! placeholder:text-muted"/>
-      <kbd className="grid size-6 place-items-center rounded border border-line bg-canvas font-sans text-xs font-bold text-muted" aria-hidden="true">/</kbd>
+      <input ref={input} value={query} onChange={e => { setQuery(e.target.value); setOpen(true); setActive(-1) }} onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onKeyDown={key} role="combobox" aria-label="Search for a country" aria-autocomplete="list" aria-expanded={open} aria-controls={open ? id : undefined} aria-activedescendant={open && active >= 0 ? `${id}-${active}` : undefined} placeholder="Search for a country…" className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none! placeholder:text-muted max-sm:text-base"/>
+      <kbd className="grid max-sm:hidden size-6 place-items-center rounded border border-line bg-canvas font-sans text-xs font-bold text-muted" aria-hidden="true">/</kbd>
     </div>
     {open && <div className="absolute inset-x-0 top-full mt-2 rounded-md border border-line bg-panel p-2 shadow-[0_12px_32px_#000c]">
       <div className="px-2 pb-1 pt-2 font-mono text-xs font-medium uppercase tracking-[0.12em] text-muted">{query.trim() ? 'Search results' : 'Popular countries'}</div>
@@ -88,16 +89,21 @@ function WorldMap({ selected, onSelect }: { selected: Country | null; onSelect: 
   const viewport = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; y: number; at: View; moved: boolean } | null>(null)
   const suppress = useRef(false)
+  const touches = useRef(new Map<number, { x: number; y: number }>())
+  const pinch = useRef<{ gap: number; x: number; y: number; at: View } | null>(null)
   const [size, setSize] = useState({ w: 1200, h: 520 })
   const [camera, setCamera] = useState<View | null>(null)
   const [hover, setHover] = useState<Country | null>(null)
   const [dragging, setDragging] = useState(false)
   const ratio = size.w / size.h
+  const compact = size.w < 640
   const base = useMemo(() => {
+    // On phones, fill the frame and let people swipe instead of shrinking the whole world to fit.
+    if (!selected && compact) return { x: 610, y: 245, w: Math.max(620, ratio * 560) }
     if (!selected) return { x: 600, y: 253, w: Math.max(1240, ratio * 489) }
     const [l, t, r, b] = selected.box
     return { x: (l + r) / 2, y: (t + b) / 2, w: Math.min(1240, Math.max(15, (r - l) * 1.4, (b - t) * ratio * 1.44)) }
-  }, [selected, ratio])
+  }, [selected, ratio, compact])
   const view = camera || base
   const h = view.w / ratio
   const scale = view.w / size.w
@@ -126,19 +132,49 @@ function WorldMap({ selected, onSelect }: { selected: Country | null; onSelect: 
   function zoom(factor: number) {
     setCamera(old => { const v = old || base; return { ...v, w: Math.max(3, Math.min(Math.max(1600, base.w), v.w * factor)) } })
   }
+  function twoFingers() {
+    const [a, b] = [...touches.current.values()], box = viewport.current!.getBoundingClientRect()
+    return { gap: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), x: ((a.x + b.x) / 2 - box.left) / box.width - .5, y: ((a.y + b.y) / 2 - box.top) / box.height - .5 }
+  }
   function down(e: PointerEvent<SVGSVGElement>) {
     if (e.button !== 0) return
+    if (e.pointerType === 'touch') {
+      touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (touches.current.size === 2) {
+        pinch.current = { ...twoFingers(), at: view }
+        drag.current = null; suppress.current = true
+        for (const id of touches.current.keys()) e.currentTarget.setPointerCapture(id)
+        setDragging(true); setHover(null)
+      }
+      if (touches.current.size > 1) return
+    }
     suppress.current = false
     drag.current = { x: e.clientX, y: e.clientY, at: view, moved: false }
   }
   function move(e: PointerEvent<SVGSVGElement>) {
+    if (touches.current.has(e.pointerId)) touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    const p = pinch.current
+    if (p) {
+      // Keep the spot between the fingers under them while zooming and panning.
+      const now = twoFingers(), w = Math.max(3, Math.min(Math.max(1600, base.w), p.at.w * p.gap / now.gap))
+      setCamera({ w, x: Math.max(-100, Math.min(1300, p.at.x + p.x * p.at.w - now.x * w)), y: Math.max(-80, Math.min(690, p.at.y + (p.y * p.at.w - now.y * w) / ratio)) })
+      return
+    }
     const d = drag.current
-    if (!d || (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5)) return
+    if (!d) return
+    // Below the lg breakpoint, vertical one-finger swipes scroll the page (touch-pan-y), so only pan sideways.
+    const dx = e.clientX - d.x, dy = e.pointerType === 'touch' && window.matchMedia('(width < 64rem)').matches ? 0 : e.clientY - d.y
+    if (!d.moved && Math.hypot(dx, dy) < 5) return
     if (!d.moved) { d.moved = true; e.currentTarget.setPointerCapture(e.pointerId); setDragging(true); setHover(null) }
     const s = d.at.w / size.w
-    setCamera({ ...d.at, x: Math.max(-100, Math.min(1300, d.at.x - (e.clientX - d.x) * s)), y: Math.max(-80, Math.min(690, d.at.y - (e.clientY - d.y) * s)) })
+    setCamera({ ...d.at, x: Math.max(-100, Math.min(1300, d.at.x - dx * s)), y: Math.max(-80, Math.min(690, d.at.y - dy * s)) })
   }
-  function end() { suppress.current = !!drag.current?.moved; drag.current = null; setDragging(false) }
+  function end(e: PointerEvent<SVGSVGElement>) {
+    touches.current.delete(e.pointerId)
+    // Lifting one finger ends the pinch; the other one does nothing until it is lifted too.
+    if (pinch.current || (e.pointerType === 'touch' && !drag.current)) { pinch.current = null; setDragging(false); return }
+    suppress.current = !!drag.current?.moved; drag.current = null; setDragging(false)
+  }
   function mapKeys(e: KeyboardEvent) {
     if (e.key === '+' || e.key === '=') { e.preventDefault(); zoom(.72) }
     else if (e.key === '-') { e.preventDefault(); zoom(1.38) }
@@ -151,30 +187,30 @@ function WorldMap({ selected, onSelect }: { selected: Country | null; onSelect: 
     return { onClick: () => { if (!suppress.current) { setHover(null); setCamera(null); onSelect(c) } }, onPointerEnter: () => { if (!drag.current?.moved) setHover(c) }, onPointerLeave: () => setHover(old => old?.id === c.id ? null : old) }
   }
   const micro = countries.filter(c => c.area < 10)
-  return <div ref={viewport} className={`relative isolate overflow-hidden bg-[#04070e] ${selected ? 'h-[310px] lg:h-auto lg:min-h-[596px]' : 'h-[390px] sm:h-[455px] xl:h-[clamp(470px,57vh,660px)]'}`}>
-    <svg tabIndex={0} role="group" aria-label="Interactive world map. Use arrow keys to pan, plus or minus to zoom, or use country search to select a country." className={`absolute inset-0 size-full touch-none outline-offset-[-4px]! ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`} viewBox={`${view.x - view.w / 2} ${view.y - h / 2} ${view.w} ${h}`} onKeyDown={mapKeys} onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onPointerLeave={() => { if (drag.current && !drag.current.moved) drag.current = null; setHover(null) }}>
+  return <div ref={viewport} className={`relative isolate overflow-hidden bg-[#04070e] ${selected ? 'h-[310px] max-sm:h-48 lg:h-auto lg:min-h-[596px]' : 'h-[340px] sm:h-[455px] xl:h-[clamp(470px,57vh,660px)]'}`}>
+    <svg tabIndex={0} role="group" aria-label="Interactive world map. Use arrow keys to pan, plus or minus to zoom, or use country search to select a country." className={`absolute inset-0 size-full touch-pan-y lg:touch-none outline-offset-[-4px]! ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`} viewBox={`${view.x - view.w / 2} ${view.y - h / 2} ${view.w} ${h}`} onKeyDown={mapKeys} onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onPointerLeave={() => { if (drag.current && !drag.current.moved) drag.current = null; setHover(null) }}>
       <defs><radialGradient id="water"><stop stopColor="#081122"/><stop offset="1" stopColor="#04070e"/></radialGradient></defs>
       <rect x="-2500" y="-5000" width="6200" height="11000" fill="url(#water)" pointerEvents="none"/>
       <g fill="none" stroke="#24406b" strokeWidth=".65" opacity=".62" pointerEvents="none">{graticules.map((d, i) => <path key={i} d={d} vectorEffect="non-scaling-stroke"/>)}</g>
       {countries.map((c, i) => <path key={c.id} d={c.path} fillRule="evenodd" vectorEffect="non-scaling-stroke" strokeLinejoin="round" stroke={c.id === selected?.id ? '#a5d0ff' : c.id === hover?.id ? '#7db8ff' : '#4d6a97'} strokeWidth={c.id === selected?.id ? 1.5 : .72} fill={c.id === selected?.id ? '#1f6feb' : c.id === hover?.id ? '#2a569c' : landColors[i % landColors.length]} className={dragging ? undefined : 'cursor-pointer'} {...hitProps(c)}/>)}
       {micro.map(c => <circle key={c.id} cx={c.center[0]} cy={c.center[1]} r={Math.max(.28, Math.min(4.4, 5 * scale))} fill={selected?.id === c.id || hover?.id === c.id ? '#a5d0ff' : '#6489bd'} opacity={selected && selected.id !== c.id ? .45 : .85} className={dragging ? undefined : 'cursor-pointer'} {...hitProps(c)}/>)}
-      {!selected && view.w > 720 && <g pointerEvents="none">{mapLabels.map(([name, lon, lat], i) => {
+      {!selected && view.w > (compact ? 420 : 720) && <g pointerEvents="none">{(compact ? mapLabels.slice(0, 6) : mapLabels).map(([name, lon, lat], i) => {
         const [x, y] = project(lon, lat)
-        return <text key={`${name}${lon}`} x={x} y={y} textAnchor="middle" fill={i < 6 ? '#a9bddc' : '#6d8bb6'} fontSize={i < 6 ? 10 : 9} fontWeight={i < 6 ? 800 : 600} letterSpacing={i < 6 ? 2.1 : 2.6} fontStyle={i < 6 ? 'normal' : 'italic'}>{name}</text>
+        return <text key={`${name}${lon}`} x={x} y={y} textAnchor="middle" fill={i < 6 ? '#a9bddc' : '#6d8bb6'} fontSize={compact ? 10 * scale : i < 6 ? 10 : 9} fontWeight={i < 6 ? 800 : 600} letterSpacing={i < 6 ? 2.1 : 2.6} fontStyle={i < 6 ? 'normal' : 'italic'}>{name}</text>
       })}</g>}
       {selected && <g pointerEvents="none"><circle cx={selected.center[0]} cy={selected.center[1]} r={scale * 9} fill="#ffffff" stroke="#0b3d91" strokeWidth={scale * 1.5}/><circle cx={selected.center[0]} cy={selected.center[1]} r={scale * 4} fill="#0b3d91"/></g>}
     </svg>
-    <div className="pointer-events-none absolute left-4 top-4 flex min-h-10 items-center gap-2.5 rounded-md border border-line bg-panel px-3 text-sm font-bold shadow-sm sm:left-5 sm:top-5"><span className="text-accent"><Icon name={selected ? 'pin' : 'layers'} size={17}/></span>{selected ? selected.name : 'World map'}</div>
-    <div className="absolute right-4 top-4 flex flex-col gap-2 sm:right-5 sm:top-5">
-      <div className="overflow-hidden rounded-md border border-line bg-panel shadow-sm">
+    <div className="pointer-events-none absolute left-4 top-4 flex max-sm:hidden min-h-10 items-center gap-2.5 rounded-md border border-line bg-panel px-3 text-sm font-bold shadow-sm sm:left-5 sm:top-5"><span className="text-accent"><Icon name={selected ? 'pin' : 'layers'} size={17}/></span>{selected ? selected.name : 'World map'}</div>
+    <div className="absolute right-4 top-4 flex max-sm:right-3 max-sm:top-3 flex-col gap-2 sm:right-5 sm:top-5">
+      <div className={`overflow-hidden rounded-md border border-line bg-panel shadow-sm ${selected ? 'max-sm:hidden' : ''}`}>
         <button onClick={() => zoom(.72)} className="grid size-11 place-items-center hover:bg-raised" aria-label="Zoom in" title="Zoom in"><Icon name="plus" size={18}/></button>
         <button onClick={() => zoom(1.38)} className="grid size-11 place-items-center border-t border-line hover:bg-raised" aria-label="Zoom out" title="Zoom out"><Icon name="minus" size={18}/></button>
       </div>
       <button onClick={() => setCamera(null)} className="grid size-11 place-items-center rounded-md border border-line bg-panel shadow-sm hover:bg-raised" aria-label="Reset map view" title="Reset map view"><Icon name="focus" size={18}/></button>
     </div>
-    <div className="pointer-events-none absolute bottom-4 left-4 flex items-center gap-2 rounded-md border border-line bg-panel px-2.5 py-1.5 text-sm text-muted sm:bottom-5 sm:left-5"><span className={`size-3 rounded-[3px] border ${selected ? 'border-[#a5d0ff] bg-[#1f6feb]' : 'border-[#4d6a97] bg-[#203354]'}`}/>{selected ? 'Selected country' : 'Political borders'}</div>
+    <div className="pointer-events-none absolute bottom-4 left-4 flex max-sm:hidden items-center gap-2 rounded-md border border-line bg-panel px-2.5 py-1.5 text-sm text-muted sm:bottom-5 sm:left-5"><span className={`size-3 rounded-[3px] border ${selected ? 'border-[#a5d0ff] bg-[#1f6feb]' : 'border-[#4d6a97] bg-[#203354]'}`}/>{selected ? 'Selected country' : 'Political borders'}</div>
     {hover && !dragging && <div className="pointer-events-none absolute bottom-17 left-1/2 max-w-[75%] -translate-x-1/2 rounded-md border border-chart-axis bg-raised px-3.5 py-2 text-center text-sm font-bold text-white shadow-lg">{hover.name}</div>}
-    <div className="pointer-events-none absolute bottom-4 right-4 text-xs font-bold text-muted sm:bottom-5 sm:right-5">Natural Earth</div>
+    <div className="pointer-events-none absolute bottom-4 right-4 text-xs font-bold text-muted max-sm:bottom-2 max-sm:right-3 max-sm:font-normal sm:bottom-5 sm:right-5">Natural Earth</div>
   </div>
 }
 
@@ -226,7 +262,7 @@ function TrendChart({ values, i, name = indicators[i].name }: { values: number[]
     setYear(values.reduce((best, p) => Math.abs(p[0] - target) < Math.abs(best[0] - target) ? p : best)[0])
   }
   return <div className="mt-4 pl-13 pr-2 font-mono text-[11px] tabular-nums text-muted">
-    <div role="img" aria-label={`${name}, ${values[0][0]} to ${values.at(-1)![0]}. All values are in the data table below.`} onPointerMove={track} onPointerDown={track} onPointerLeave={() => setYear(null)} className="relative h-32 touch-pan-y">
+    <div role="img" aria-label={`${name}, ${values[0][0]} to ${values.at(-1)![0]}. All values are in the data table below.`} onPointerMove={track} onPointerDown={track} onPointerLeave={e => { if (e.pointerType !== 'touch') setYear(null) }} className="relative h-32 touch-pan-y">
       {ticks.map(t => <div key={t} className={`absolute inset-x-0 border-t ${t === 0 ? 'border-chart-axis' : 'border-chart-grid'}`} style={{ top: `${y(t)}%` }}><span className="absolute right-full -translate-y-1/2 whitespace-nowrap pr-2">{tickText(t, i)}</span></div>)}
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible" aria-hidden="true">
         {runs.filter(run => run.length > 1).map(run => {
@@ -253,9 +289,9 @@ function TrendTable({ country }: { country: CountryData }) {
   return <details className="mt-3 rounded-md border border-line">
     <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-bold">View data table</summary>
     <div className="max-h-80 overflow-auto border-t border-line" tabIndex={0} role="region" aria-label="Annual data table">
-      <table className="w-full text-right text-sm tabular-nums">
-        <thead className="sticky top-0 bg-canvas"><tr><th scope="col" className="px-4 py-2 text-left">Year</th>{columns.map(c => <th scope="col" key={c.name} className="px-2 py-2 last:pr-4 sm:px-4">{c.name}</th>)}</tr></thead>
-        <tbody className="divide-y divide-line">{Array.from({ length: lastYear - firstYear + 1 }, (_, n) => lastYear - n).map(year => <tr key={year}><th scope="row" className="px-4 py-1.5 text-left font-bold">{year}</th>{columns.map(c => { const v = c.byYear.get(year); return <td key={c.name} className="px-2 py-1.5 text-muted last:pr-4 sm:px-4">{v === undefined ? '—' : valueText(v, c.i)}</td> })}</tr>)}</tbody>
+      <table className="w-full text-right text-sm tabular-nums max-sm:text-xs">
+        <thead className="sticky top-0 bg-canvas"><tr><th scope="col" className="px-4 py-2 text-left max-sm:px-3">Year</th>{columns.map(c => <th scope="col" key={c.name} className="px-1.5 py-2 last:pr-3 sm:px-4 sm:last:pr-4">{c.name}</th>)}</tr></thead>
+        <tbody className="divide-y divide-line">{Array.from({ length: lastYear - firstYear + 1 }, (_, n) => lastYear - n).map(year => <tr key={year}><th scope="row" className="px-4 py-1.5 text-left font-bold max-sm:px-3">{year}</th>{columns.map(c => { const v = c.byYear.get(year); return <td key={c.name} className="px-1.5 py-1.5 text-muted last:pr-3 sm:px-4 sm:last:pr-4">{v === undefined ? '—' : valueText(v, c.i)}</td> })}</tr>)}</tbody>
       </table>
     </div>
   </details>
@@ -281,10 +317,10 @@ function useCountryData(country: Country | null) {
   }
 }
 function CountryPanel({ country, data, failed, onRetry, onClose, onReport }: { country: Country; data: CountryData | null; failed: boolean; onRetry: () => void; onClose: () => void; onReport: () => void }) {
-  return <section aria-label={`${country.name} economic data`} className="flex min-w-0 flex-col bg-panel px-5 py-5 sm:px-8 sm:py-7 lg:px-9">
+  return <section aria-label={`${country.name} economic data`} className="flex min-w-0 flex-col bg-panel px-5 py-5 max-sm:px-4 sm:px-8 sm:py-7 lg:px-9">
     <div className="flex flex-col-reverse items-start justify-between gap-3 border-b border-line pb-5 sm:flex-row">
       <div className="flex min-w-0 items-center gap-4"><span aria-hidden="true" className="grid min-h-13 min-w-13 shrink-0 place-items-center rounded-md border border-line bg-canvas text-3xl">{flag(country)}</span><div><div className="font-mono text-xs font-medium uppercase tracking-[0.13em] text-accent">Country profile</div><h2 className="mt-1 font-display text-2xl font-extrabold leading-tight tracking-[-0.04em] sm:text-[34px]">{country.name}</h2><p className="mt-1 text-sm text-muted">{country.subregion} <span aria-hidden="true">·</span> {country.id}</p></div></div>
-      <button onClick={onClose} className={`${plainButton} shrink-0`}><Icon name="back" size={17}/>Back to world map</button>
+      <button onClick={onClose} className={`${plainButton} shrink-0 max-sm:hidden`}><Icon name="back" size={17}/>Back to world map</button>
     </div>
     <div className="pt-5"><h3 className="font-display text-[22px] font-extrabold tracking-tight">Economic data</h3><p className="mt-1 text-sm text-muted">Annual GDP, inflation, and unemployment, {firstYear}–{lastYear}, with the latest available value for each.</p></div>
     {!data && <div role="status" className="mt-4 grid min-h-80 place-content-center justify-items-center gap-3 rounded-md border border-line p-5 text-center text-sm text-muted">{failed ? <><p>Economic data for {country.name} couldn't be loaded. Check your connection and try again.</p><button onClick={onRetry} className={plainButton}>Try again</button></> : <p>Loading economic data…</p>}</div>}
@@ -298,7 +334,7 @@ function CountryPanel({ country, data, failed, onRetry, onClose, onReport }: { c
       })}
     </div>
     <TrendTable country={data}/></>}
-    <div className="mt-auto flex flex-wrap items-center justify-between gap-4 pt-5"><p className="flex items-center gap-2 text-sm text-muted"><Icon name="info" size={17}/> World Bank & Penn World Table</p><button onClick={onReport} disabled={!data} className={`${primaryButton} ml-auto disabled:opacity-50`}><Icon name="file" size={18}/>Generate Report<Icon name="arrow" size={17}/></button></div>
+    <div className="mt-auto flex flex-wrap items-center justify-between gap-4 pt-5 max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-40 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:px-4 max-sm:py-3"><p className="flex max-sm:hidden items-center gap-2 text-sm text-muted"><Icon name="info" size={17}/> World Bank & Penn World Table</p><button onClick={onReport} disabled={!data} className={`${primaryButton} ml-auto max-sm:w-full disabled:opacity-50`}><Icon name="file" size={18}/>Generate Report<Icon name="arrow" size={17}/></button></div>
   </section>
 }
 
@@ -332,12 +368,13 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, c => ({ '&': '&a
 function download(name: string, content: string, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }))
   const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
 function Report({ country, onBack }: { country: CountryData; onBack: () => void }) {
   const [order, setOrder] = useState<Section[]>([...sectionNames])
   const [over, setOver] = useState<Section | null>(null)
   const [menu, setMenu] = useState(false)
+  const [arranging, setArranging] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [message, setMessage] = useState('')
   const [date] = useState(() => new Date())
@@ -387,20 +424,21 @@ function Report({ country, onBack }: { country: CountryData; onBack: () => void 
   return <main className="flex min-h-dvh flex-col">
     <header className="border-b border-line bg-panel"><div className="mx-auto flex min-h-[69px] max-w-[1700px] flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-9"><Brand/><button className={plainButton} onClick={onBack}><Icon name="back" size={17}/>Back to map</button></div></header>
     <div className="flex flex-1 flex-col lg:grid lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[350px_minmax(0,1fr)]">
-      <aside className="flex flex-col border-b border-line bg-panel p-5 sm:p-7 lg:border-r lg:border-b-0">
+      <aside className="flex flex-col border-b border-line bg-panel p-5 max-sm:p-4 sm:p-7 lg:border-r lg:border-b-0">
         <div className="flex items-center gap-2 font-mono text-xs font-medium uppercase tracking-[0.15em] text-accent"><Icon name="file" size={17}/> Memo workspace</div>
         <h1 ref={heading} tabIndex={-1} className="mt-2 font-display text-[27px] font-extrabold tracking-tight">Report preview</h1>
-        <p className="mt-2 text-sm leading-relaxed text-muted">Drag sections or use the arrows to change their order in the memo.</p>
-        <ol className="mt-6 grid gap-2">
-          {order.map((s, i) => <li key={s} draggable onDragStart={e => { dragged.current = s; e.dataTransfer.setData('text/plain', s); e.dataTransfer.effectAllowed = 'move' }} onDragOver={e => { if (dragged.current) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver(s) } }} onDrop={e => { e.preventDefault(); if (dragged.current) reorder(dragged.current, s); dragged.current = null; setOver(null) }} onDragEnd={() => { dragged.current = null; setOver(null) }} className={`flex min-w-0 cursor-grab items-center gap-2 rounded-md border pl-2.5 ${over === s ? 'border-accent bg-raised' : 'border-line bg-canvas'}`}><span className="text-muted"><Icon name="grip" size={17}/></span><span className="flex-1 py-2 text-sm font-bold">{s}</span><div className="flex shrink-0"><button aria-label={`Move ${s} up`} disabled={!i} onClick={() => reorder(s, order[i - 1])} className="grid size-11 place-items-center rounded-md hover:bg-raised disabled:text-[#52647f]"><Icon name="up" size={17}/></button><button aria-label={`Move ${s} down`} disabled={i === order.length - 1} onClick={() => reorder(s, order[i + 1])} className="grid size-11 place-items-center rounded-md hover:bg-raised disabled:text-[#52647f]"><Icon name="chevron" size={17}/></button></div></li>)}
+        <p className="mt-2 text-sm leading-relaxed text-muted max-sm:hidden">Drag sections or use the arrows to change their order in the memo.</p>
+        <button aria-expanded={arranging} onClick={() => setArranging(!arranging)} className={`${plainButton} mt-3 w-full sm:hidden`}>Reorder sections<span className="ml-auto"><Icon name={arranging ? 'up' : 'chevron'} size={17}/></span></button>
+        <ol className={`mt-6 grid gap-2 max-sm:mt-2 ${arranging ? '' : 'max-sm:hidden'}`}>
+          {order.map((s, i) => <li key={s} draggable onDragStart={e => { dragged.current = s; e.dataTransfer.setData('text/plain', s); e.dataTransfer.effectAllowed = 'move' }} onDragOver={e => { if (dragged.current) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver(s) } }} onDrop={e => { e.preventDefault(); if (dragged.current) reorder(dragged.current, s); dragged.current = null; setOver(null) }} onDragEnd={() => { dragged.current = null; setOver(null) }} className={`flex min-w-0 cursor-grab items-center gap-2 rounded-md border pl-2.5 ${over === s ? 'border-accent bg-raised' : 'border-line bg-canvas'}`}><span className="text-muted max-sm:hidden"><Icon name="grip" size={17}/></span><span className="flex-1 py-2 text-sm font-bold">{s}</span><div className="flex shrink-0"><button aria-label={`Move ${s} up`} disabled={!i} onClick={() => reorder(s, order[i - 1])} className="grid size-11 place-items-center rounded-md hover:bg-raised disabled:text-[#52647f]"><Icon name="up" size={17}/></button><button aria-label={`Move ${s} down`} disabled={i === order.length - 1} onClick={() => reorder(s, order[i + 1])} className="grid size-11 place-items-center rounded-md hover:bg-raised disabled:text-[#52647f]"><Icon name="chevron" size={17}/></button></div></li>)}
         </ol>
-        <div className="relative mt-auto pt-7" onKeyDown={e => { if (e.key === 'Escape' && menu) { e.preventDefault(); closeMenu() } }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false) }}>
-          {menu && <div id="export-formats" role="group" aria-label="Export formats" className="absolute inset-x-0 bottom-full z-10 mb-2 rounded-md border border-line bg-panel p-2 shadow-lg"><div className="px-2 pb-2.5 pt-1 font-mono text-xs font-medium uppercase tracking-[0.12em] text-muted">File format</div>{([['pdf', 'PDF document'], ['doc', 'Word document (.doc)'], ['json', 'JSON file']] as const).map(([ext, label], i) => <button ref={i === 0 ? firstOption : undefined} key={ext} onClick={() => void exportReport(ext)} className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm font-bold hover:bg-raised"><Icon name="file" size={17}/>{label}</button>)}</div>}
+        <div className="relative mt-auto pt-7 max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-40 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:px-4 max-sm:py-3" onKeyDown={e => { if (e.key === 'Escape' && menu) { e.preventDefault(); closeMenu() } }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false) }}>
+          {menu && <div id="export-formats" role="group" aria-label="Export formats" className="absolute inset-x-0 bottom-full z-10 mb-2 max-sm:inset-x-4 rounded-md border border-line bg-panel p-2 shadow-lg"><div className="px-2 pb-2.5 pt-1 font-mono text-xs font-medium uppercase tracking-[0.12em] text-muted">File format</div>{([['pdf', 'PDF document'], ['doc', 'Word document (.doc)'], ['json', 'JSON file']] as const).map(([ext, label], i) => <button ref={i === 0 ? firstOption : undefined} key={ext} onClick={() => void exportReport(ext)} className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm font-bold hover:bg-raised"><Icon name="file" size={17}/>{label}</button>)}</div>}
           <button ref={exportButton} disabled={exporting} aria-expanded={menu} aria-controls={menu ? 'export-formats' : undefined} onClick={() => setMenu(!menu)} className={`${primaryButton} w-full disabled:opacity-75`}><Icon name="download" size={18}/>{exporting ? 'Exporting…' : 'Export'}<span className="ml-auto"><Icon name={menu ? 'up' : 'chevron'} size={17}/></span></button>
-          <p aria-live="polite" className="mt-2 min-h-5 text-sm text-muted">{message}</p>
+          <p aria-live="polite" className="mt-2 min-h-5 text-sm text-muted max-sm:min-h-0 max-sm:empty:hidden">{message}</p>
         </div>
       </aside>
-      <section aria-label="Report document preview" className="min-w-0 px-4 py-6 sm:px-8 lg:px-12 lg:py-8">
+      <section aria-label="Report document preview" className="min-w-0 px-4 py-6 max-sm:pb-28 sm:px-8 lg:px-12 lg:py-8">
         <div className="mx-auto max-w-[820px]"><div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted"><span className="font-bold">Document preview</span><span>{order.length} sections</span></div>
           <article className="paper text-ink rounded-sm border border-line bg-panel px-5 py-7 shadow-[0_12px_40px_#0009] sm:px-10 sm:py-10 lg:px-13">
             <div className="border-b-2 border-accent pb-6"><div className="font-mono text-xs font-medium uppercase tracking-[0.16em] text-accent">AtlasRisk / Country risk memo</div><h2 className="mt-2 font-display text-[clamp(2rem,5vw,3.4rem)] font-extrabold leading-tight tracking-[-0.055em]">{country.name}</h2><p className="mt-2 text-sm text-muted">{country.subregion} · {dateLabel(date)}</p></div>
@@ -427,9 +465,12 @@ function Explorer({ email }: { email: string }) {
   const [mapVersion, setMapVersion] = useState(0)
   const { data, failed, retry } = useCountryData(selected)
   const explorerHeading = useRef<HTMLHeadingElement>(null)
-  function select(country: Country | null) { setSelected(country); setMapVersion(v => v + 1) }
+  function select(country: Country | null) {
+    setSelected(country); setMapVersion(v => v + 1)
+    if (window.matchMedia('(width < 40rem)').matches) window.scrollTo(0, 0)
+  }
   function returnToWorldMap() {
-    select(null)
+    flushSync(() => select(null)) // the heading is hidden on phones until this renders
     explorerHeading.current?.focus({ preventScroll: true })
     window.scrollTo(0, 0)
   }
@@ -439,21 +480,22 @@ function Explorer({ email }: { email: string }) {
     <header className="border-b border-line bg-panel">
       <div className="mx-auto flex min-h-[69px] max-w-[1700px] items-center justify-between gap-4 px-4 sm:px-8 lg:px-12">
         <Brand/>
-        <div className="flex h-[69px] items-center gap-3 sm:gap-6"><span className="hidden h-full items-center gap-2 border-b-2 border-accent px-1 pt-0.5 text-sm font-bold text-accent sm:flex" aria-current="page"><Icon name="globe" size={17}/> Explore map</span><span className="hidden max-w-60 truncate text-sm text-muted md:block" title={email}>{email}</span><button onClick={() => void supabase?.auth.signOut({ scope: 'local' })} className={plainButton}><Icon name="logout" size={17}/>Sign out</button></div>
+        <div className="flex h-[69px] items-center gap-3 sm:gap-6"><span className="hidden h-full items-center gap-2 border-b-2 border-accent px-1 pt-0.5 text-sm font-bold text-accent sm:flex" aria-current="page"><Icon name="globe" size={17}/> Explore map</span><span className="hidden max-w-60 truncate text-sm text-muted md:block" title={email}>{email}</span><button onClick={() => void supabase?.auth.signOut({ scope: 'local' })} aria-label="Sign out" className={`${plainButton} max-sm:w-11 max-sm:px-0`}><Icon name="logout" size={17}/><span className="max-sm:hidden">Sign out</span></button></div>
       </div>
     </header>
+    {selected && <div className="sticky top-0 z-30 flex items-center gap-3 border-b border-line bg-panel px-4 py-1.5 sm:hidden"><button onClick={returnToWorldMap} className="-ml-1 flex min-h-11 shrink-0 items-center gap-1.5 rounded px-1 text-sm font-bold text-accent"><Icon name="back" size={18}/>World map</button><span aria-hidden="true" className="ml-auto truncate text-sm font-bold">{flag(selected)} {selected.name}</span></div>}
     <main className="mx-auto w-full max-w-[1700px] flex-1 px-4 sm:px-8 lg:px-12">
-      <div className="flex flex-col gap-4 pb-6 pt-7 sm:flex-row sm:items-end sm:justify-between sm:gap-6 lg:pb-7 lg:pt-9">
-        <div><div className="flex items-center gap-2 font-mono text-xs font-medium uppercase tracking-[0.19em] text-accent"><span className="h-px w-5 bg-accent"/> Global intelligence</div><h1 ref={explorerHeading} tabIndex={-1} className="mt-2 font-display text-[clamp(2rem,4vw,3.1rem)] font-extrabold leading-[1.12] tracking-[-0.058em]">Country Risk Explorer</h1><p className="mt-3 max-w-[610px] text-[15px] leading-relaxed text-muted sm:text-base">Explore economic indicators and build a country risk memo.</p></div>
+      <div className={`flex flex-col gap-4 pb-6 pt-7 max-sm:pb-4 max-sm:pt-5 ${selected ? 'max-sm:hidden' : ''} sm:flex-row sm:items-end sm:justify-between sm:gap-6 lg:pb-7 lg:pt-9`}>
+        <div><div className="flex items-center gap-2 font-mono text-xs font-medium uppercase tracking-[0.19em] text-accent max-sm:hidden"><span className="h-px w-5 bg-accent"/> Global intelligence</div><h1 ref={explorerHeading} tabIndex={-1} className="mt-2 font-display text-[clamp(2rem,4vw,3.1rem)] font-extrabold leading-[1.12] tracking-[-0.058em]">Country Risk Explorer</h1><p className="mt-3 max-w-[610px] text-[15px] leading-relaxed text-muted sm:text-base">Explore economic indicators and build a country risk memo.</p></div>
         <Search selected={selected} onSelect={select}/>
       </div>
-      <div className={`overflow-hidden rounded-lg border border-line bg-panel shadow-[0_0_40px_#1d63ed1f] ${selected ? 'grid lg:grid-cols-[minmax(0,1fr)_minmax(0,3fr)]' : ''}`}>
+      <div className={`overflow-hidden rounded-lg border border-line bg-panel shadow-[0_0_40px_#1d63ed1f] ${selected ? 'grid max-sm:-mx-4 max-sm:rounded-none max-sm:border-x-0 max-sm:border-t-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,3fr)]' : ''}`}>
         <WorldMap key={mapVersion} selected={selected} onSelect={select}/>
-        {selected ? <CountryPanel country={selected} data={data} failed={failed} onRetry={retry} onClose={returnToWorldMap} onReport={() => switchView(true)}/> : <div className="flex min-h-[53px] flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 text-sm text-muted sm:px-5"><span className="flex items-center gap-2"><Icon name="cursor" size={17}/> Select a country on the map to get started</span><span className="hidden items-center gap-2 sm:flex"><Icon name="info" size={16}/> Drag to pan <span aria-hidden="true">·</span> Scroll to zoom</span></div>}
+        {selected ? <CountryPanel country={selected} data={data} failed={failed} onRetry={retry} onClose={returnToWorldMap} onReport={() => switchView(true)}/> : <div className="flex min-h-[53px] flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 text-sm text-muted sm:px-5"><span className="flex items-center gap-2"><Icon name="cursor" size={17}/> <span className="max-sm:hidden">Select a country on the map to get started</span><span className="sm:hidden">Tap a country. Swipe or pinch to explore.</span></span><span className="hidden items-center gap-2 sm:flex"><Icon name="info" size={16}/> Drag to pan <span aria-hidden="true">·</span> Scroll to zoom</span></div>}
       </div>
-      {!selected && <div className="flex flex-wrap items-center gap-2.5 py-5 sm:gap-3"><span className="mr-1 font-mono text-xs font-medium uppercase tracking-[0.14em] text-muted">Quick explore</span>{featured.map(c => <button key={c.id} onClick={() => select(c)} className="inline-flex min-h-11 items-center gap-2 rounded-md border border-line bg-panel px-3 text-sm font-bold hover:border-accent hover:bg-raised"><span aria-hidden="true" className="text-base">{flag(c)}</span>{c.name}</button>)}</div>}
+      {!selected && <div className="flex flex-wrap items-center gap-2.5 py-5 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none] sm:gap-3"><span className="mr-1 max-sm:hidden font-mono text-xs font-medium uppercase tracking-[0.14em] text-muted">Quick explore</span>{featured.map(c => <button key={c.id} onClick={() => select(c)} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md border border-line bg-panel px-3 text-sm font-bold hover:border-accent hover:bg-raised"><span aria-hidden="true" className="text-base">{flag(c)}</span>{c.name}</button>)}</div>}
     </main>
-    <footer className="mx-auto mt-2 flex w-full max-w-[1700px] flex-wrap items-center justify-between gap-x-4 px-4 pb-3 text-sm text-muted sm:px-8 lg:px-12">
+    <footer className={`mx-auto mt-2 flex ${selected ? 'max-sm:pb-24' : ''} w-full max-w-[1700px] flex-wrap items-center justify-between gap-x-4 px-4 pb-3 text-sm text-muted sm:px-8 lg:px-12`}>
       <span>Economic data snapshot <span aria-hidden="true">·</span> Years vary by indicator</span>
       <div className="flex flex-wrap items-center gap-x-3"><SourceLink href="https://data.worldbank.org/">World Bank</SourceLink><span aria-hidden="true">·</span><SourceLink href="https://doi.org/10.34894/FABVLR">Penn World Table</SourceLink></div>
     </footer>
