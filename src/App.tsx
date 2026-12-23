@@ -1,8 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react'
 import rawCountries from './data/countries.json'
+import { loadMetrics } from './data/economicData'
+import type { Metrics } from './data/economicData'
 
-type Country = { id: string; name: string; flag: string; region: string; subregion: string; path: string; center: number[]; box: number[]; area: number; metrics: number[][][] }
+type Country = { id: string; name: string; flag: string; region: string; subregion: string; path: string; center: number[]; box: number[]; area: number }
+type CountryData = Country & { metrics: Metrics }
 const countries: Country[] = rawCountries
 const find = (id: string) => countries.find(c => c.id === id)!
 const featured = ['USA', 'DEU', 'BRA', 'IND', 'JPN'].map(find)
@@ -273,7 +276,7 @@ function TrendChart({ values, i, name = indicators[i].name }: { values: number[]
     <div className="relative mt-2 h-4" aria-hidden="true">{[1996, 2005, 2015, 2025].map(t => <span key={t} className="absolute -translate-x-1/2" style={{ left: `${x(t)}%` }}>{t}</span>)}</div>
   </div>
 }
-function TrendTable({ country }: { country: Country }) {
+function TrendTable({ country }: { country: CountryData }) {
   const [gdp, inflation, unemployment] = trends.map(i => country.metrics[i])
   const columns = [
     { name: 'Real GDP', i: 0, values: gdp }, { name: 'GDP growth', i: growthFormat, values: growth(gdp) },
@@ -289,31 +292,52 @@ function TrendTable({ country }: { country: Country }) {
     </div>
   </details>
 }
-function CountryPanel({ country, onClose, onReport }: { country: Country; onClose: () => void; onReport: () => void }) {
+function useCountryData(country: Country | null) {
+  const [result, setResult] = useState<{ country: Country; data: CountryData | null } | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    if (!country) return
+    const request = new AbortController()
+    setResult(null)
+    loadMetrics(country.id, request.signal).then(
+      metrics => { if (!request.signal.aborted) setResult({ country, data: { ...country, metrics } }) },
+      error => { if (!request.signal.aborted) { console.error(error); setResult({ country, data: null }) } },
+    )
+    return () => request.abort()
+  }, [country, attempt])
+  const current = result?.country === country ? result : null
+  return {
+    data: current?.data ?? null,
+    failed: !!current && !current.data,
+    retry: () => setAttempt(n => n + 1),
+  }
+}
+function CountryPanel({ country, data, failed, onRetry, onClose, onReport }: { country: Country; data: CountryData | null; failed: boolean; onRetry: () => void; onClose: () => void; onReport: () => void }) {
   return <section aria-label={`${country.name} economic data`} className="flex min-w-0 flex-col bg-white px-5 py-5 sm:px-8 sm:py-7 lg:px-9">
     <div className="flex flex-col-reverse items-start justify-between gap-3 border-b border-line pb-5 sm:flex-row">
       <div className="flex min-w-0 items-center gap-4"><span aria-hidden="true" className="grid min-h-13 min-w-13 shrink-0 place-items-center rounded-xl border border-line bg-canvas text-3xl">{flag(country)}</span><div><div className="text-xs font-bold uppercase tracking-[0.13em] text-accent">Country profile</div><h2 className="mt-1 font-display text-2xl font-extrabold leading-tight tracking-[-0.04em] sm:text-[34px]">{country.name}</h2><p className="mt-1 text-sm text-muted">{country.subregion} <span aria-hidden="true">·</span> {country.id}</p></div></div>
       <button onClick={onClose} className={`${plainButton} shrink-0`}><Icon name="back" size={17}/>Back to world map</button>
     </div>
     <div className="pt-5"><h3 className="font-display text-[22px] font-extrabold tracking-tight">Economic data</h3><p className="mt-1 text-sm text-muted">Annual GDP, inflation, and unemployment, {firstYear}–{lastYear}, with the latest available value for each.</p></div>
-    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+    {!data && <div role="status" className="mt-4 grid min-h-80 place-content-center justify-items-center gap-3 rounded-xl border border-line p-5 text-center text-sm text-muted">{failed ? <><p>Economic data for {country.name} couldn't be loaded. Check your connection and try again.</p><button onClick={onRetry} className={plainButton}>Try again</button></> : <p>Loading economic data…</p>}</div>}
+    {data && <><div className="mt-4 grid gap-3 sm:grid-cols-2">
       {[...trends, 1].map(i => {
-        const m = indicators[i], values = country.metrics[i], latest = values.at(-1)
+        const m = indicators[i], values = data.metrics[i], latest = values.at(-1)
         return <div key={m.name} className={`min-w-0 rounded-xl border border-line p-3.5 sm:p-4 ${i < 2 ? 'sm:col-span-2' : ''}`}><div className="flex items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-accent"><Icon name={m.icon} size={17}/></span><h4 className="text-sm font-bold">{m.name}</h4></div><div className="mt-3 flex items-end justify-between gap-2"><div><div className="font-display text-[24px] font-extrabold leading-tight tracking-[-0.04em]">{latest ? valueText(latest[1], i) : '—'}</div><p className="mt-1 text-sm text-muted">{latest ? `${m.note} · ${latest[0]}` : 'No data in this snapshot'}</p></div>{i === 1 && <Sparkline values={values}/>}</div>{i === 0 && values.length > 0 ? <div className="mt-4 grid gap-x-6 gap-y-5 lg:grid-cols-2">
           <div className="min-w-0"><h5 className="text-sm font-bold">Total output</h5><TrendChart values={values} i={0} name="Real GDP"/></div>
           <div className="min-w-0"><h5 className="text-sm font-bold">Annual growth</h5><TrendChart values={growth(values)} i={growthFormat} name="Real GDP growth"/></div>
         </div> : i !== 1 && <TrendChart values={values} i={i}/>}</div>
       })}
     </div>
-    <TrendTable country={country}/>
-    <div className="mt-auto flex flex-wrap items-center justify-between gap-4 pt-5"><p className="flex items-center gap-2 text-sm text-muted"><Icon name="info" size={17}/> World Bank & Penn World Table</p><button onClick={onReport} className={`${primaryButton} ml-auto`}><Icon name="file" size={18}/>Generate Report<Icon name="arrow" size={17}/></button></div>
+    <TrendTable country={data}/></>}
+    <div className="mt-auto flex flex-wrap items-center justify-between gap-4 pt-5"><p className="flex items-center gap-2 text-sm text-muted"><Icon name="info" size={17}/> World Bank & Penn World Table</p><button onClick={onReport} disabled={!data} className={`${primaryButton} ml-auto disabled:opacity-50`}><Icon name="file" size={18}/>Generate Report<Icon name="arrow" size={17}/></button></div>
   </section>
 }
 
 const sectionNames = ['Executive summary', 'Economic indicators', 'Risk considerations', 'Sources & methodology'] as const
 type Section = typeof sectionNames[number]
 const dateLabel = (date: Date) => new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric' }).format(date)
-function memoText(country: Country): Record<Section, string[]> {
+function memoText(country: CountryData): Record<Section, string[]> {
   const [gdp, tfp, unemployment, inflation] = country.metrics.map(values => values.at(-1))
   const brief = [
     gdp && `real GDP of ${valueText(gdp[1], 0)} in ${gdp[0]}`,
@@ -342,7 +366,7 @@ function download(name: string, content: string, type: string) {
   const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
-function Report({ country, onBack }: { country: Country; onBack: () => void }) {
+function Report({ country, onBack }: { country: CountryData; onBack: () => void }) {
   const [order, setOrder] = useState<Section[]>([...sectionNames])
   const [over, setOver] = useState<Section | null>(null)
   const [menu, setMenu] = useState(false)
@@ -430,6 +454,7 @@ export default function App() {
   const [selected, setSelected] = useState<Country | null>(null)
   const [report, setReport] = useState(false)
   const [mapVersion, setMapVersion] = useState(0)
+  const { data, failed, retry } = useCountryData(selected)
   const explorerHeading = useRef<HTMLHeadingElement>(null)
   function select(country: Country | null) { setSelected(country); setMapVersion(v => v + 1) }
   function returnToWorldMap() {
@@ -438,7 +463,7 @@ export default function App() {
     window.scrollTo(0, 0)
   }
   function switchView(next: boolean) { setReport(next); window.scrollTo(0, 0) }
-  if (report && selected) return <Report country={selected} onBack={() => switchView(false)}/>
+  if (report && data) return <Report country={data} onBack={() => switchView(false)}/>
   return <div className="flex min-h-dvh flex-col">
     <header className="border-b border-[#e3ebed] bg-white">
       <div className="mx-auto flex min-h-[69px] max-w-[1700px] items-center justify-between gap-4 px-4 sm:px-8 lg:px-12">
@@ -453,7 +478,7 @@ export default function App() {
       </div>
       <div className={`overflow-hidden rounded-2xl border border-[#cfdee2] bg-white shadow-[0_3px_10px_#15333e0a] ${selected ? 'grid lg:grid-cols-[minmax(0,1fr)_minmax(0,3fr)]' : ''}`}>
         <WorldMap key={mapVersion} selected={selected} onSelect={select}/>
-        {selected ? <CountryPanel country={selected} onClose={returnToWorldMap} onReport={() => switchView(true)}/> : <div className="flex min-h-[53px] flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-[#dce6e8] px-4 py-2.5 text-sm text-muted sm:px-5"><span className="flex items-center gap-2"><Icon name="cursor" size={17}/> Select a country on the map to get started</span><span className="hidden items-center gap-2 sm:flex"><Icon name="info" size={16}/> Drag to pan <span aria-hidden="true">·</span> Scroll to zoom</span></div>}
+        {selected ? <CountryPanel country={selected} data={data} failed={failed} onRetry={retry} onClose={returnToWorldMap} onReport={() => switchView(true)}/> : <div className="flex min-h-[53px] flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-[#dce6e8] px-4 py-2.5 text-sm text-muted sm:px-5"><span className="flex items-center gap-2"><Icon name="cursor" size={17}/> Select a country on the map to get started</span><span className="hidden items-center gap-2 sm:flex"><Icon name="info" size={16}/> Drag to pan <span aria-hidden="true">·</span> Scroll to zoom</span></div>}
       </div>
       {!selected && <div className="flex flex-wrap items-center gap-2.5 py-5 sm:gap-3"><span className="mr-1 text-xs font-extrabold uppercase tracking-[0.14em] text-muted">Quick explore</span>{featured.map(c => <button key={c.id} onClick={() => select(c)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-line bg-white px-3 text-sm font-bold shadow-[0_1px_2px_#15333e08] hover:border-[#91bdb2] hover:bg-mint"><span aria-hidden="true" className="text-base">{flag(c)}</span>{c.name}</button>)}</div>}
     </main>
