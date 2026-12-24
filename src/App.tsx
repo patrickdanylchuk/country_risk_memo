@@ -12,8 +12,10 @@ import type { IconName } from './ui'
 type Country = { id: string; name: string; flag: string; region: string; subregion: string; path: string; center: number[]; box: number[]; area: number }
 type CountryData = Country & { metrics: Metrics }
 const countries: Country[] = rawCountries
-const find = (id: string) => countries.find(c => c.id === id)!
-const featured = ['USA', 'DEU', 'BRA', 'IND', 'JPN'].map(find)
+const find = (id: string) => countries.find(c => c.id === id)
+// A few territories share their parent country's code, so they show that country's figures.
+const parentOf = (country: Country) => { const owner = find(country.id)!; return owner.name === country.name ? null : owner }
+const featured = ['USA', 'DEU', 'BRA', 'IND', 'JPN'].map(id => find(id)!)
 const aliases: Record<string, string> = { USA: 'US America United States of America', GBR: 'UK Great Britain Britain England', TUR: 'Turkey', KOR: 'Korea Republic of Korea', PRK: 'DPRK Korea', CZE: 'Czech Republic', ARE: 'UAE', RUS: 'Russian Federation', VNM: 'Viet Nam', CIV: 'Ivory Coast', CHN: 'PRC', PSE: 'West Bank Gaza', MMR: 'Burma', SWZ: 'Swaziland', TLS: 'East Timor' }
 const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 const flag = (country: Country) => country.flag ? String.fromCodePoint(...[...country.flag].map(c => c.charCodeAt(0) + 127397)) : '◈'
@@ -64,7 +66,7 @@ function Search({ selected, onSelect }: { selected: Country | null; onSelect: (c
     {open && <div className="absolute inset-x-0 top-full mt-2 rounded-md border border-line bg-panel p-2 shadow-[0_12px_32px_#000c]">
       <div className="px-2 pb-1 pt-2 font-mono text-xs font-medium uppercase tracking-[0.12em] text-muted">{query.trim() ? 'Search results' : 'Popular countries'}</div>
       <div id={id} role="listbox" aria-label="Countries" className="max-h-64 overflow-auto">
-        {matches.map((c, i) => <div key={c.id} role="option" aria-selected={selected?.id === c.id} id={`${id}-${i}`} onPointerDown={e => e.preventDefault()} onClick={() => choose(c)} className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 text-sm hover:bg-raised ${i === active ? 'bg-raised' : ''}`}><span aria-hidden="true">{flag(c)}</span><span className="flex-1 font-bold">{c.name}</span><span className="text-xs text-muted">{c.id}</span></div>)}
+        {matches.map((c, i) => <div key={c.name} role="option" aria-selected={selected?.id === c.id} id={`${id}-${i}`} onPointerDown={e => e.preventDefault()} onClick={() => choose(c)} className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 text-sm hover:bg-raised ${i === active ? 'bg-raised' : ''}`}><span aria-hidden="true">{flag(c)}</span><span className="flex-1 font-bold">{c.name}</span><span className="text-xs text-muted">{c.id}</span></div>)}
         {!matches.length && <p className="px-2 py-3 text-sm text-muted">No countries match your search.</p>}
       </div>
     </div>}
@@ -192,15 +194,15 @@ function WorldMap({ selected, onSelect }: { selected: Country | null; onSelect: 
       <defs><radialGradient id="water"><stop stopColor="#081122"/><stop offset="1" stopColor="#04070e"/></radialGradient></defs>
       <rect x="-2500" y="-5000" width="6200" height="11000" fill="url(#water)" pointerEvents="none"/>
       <g fill="none" stroke="#24406b" strokeWidth=".65" opacity=".62" pointerEvents="none">{graticules.map((d, i) => <path key={i} d={d} vectorEffect="non-scaling-stroke"/>)}</g>
-      {countries.map((c, i) => <path key={c.id} d={c.path} fillRule="evenodd" vectorEffect="non-scaling-stroke" strokeLinejoin="round" stroke={c.id === selected?.id ? '#a5d0ff' : c.id === hover?.id ? '#7db8ff' : '#4d6a97'} strokeWidth={c.id === selected?.id ? 1.5 : .72} fill={c.id === selected?.id ? '#1f6feb' : c.id === hover?.id ? '#2a569c' : landColors[i % landColors.length]} className={dragging ? undefined : 'cursor-pointer'} {...hitProps(c)}/>)}
-      {micro.map(c => <circle key={c.id} cx={c.center[0]} cy={c.center[1]} r={Math.max(.28, Math.min(4.4, 5 * scale))} fill={selected?.id === c.id || hover?.id === c.id ? '#a5d0ff' : '#6489bd'} opacity={selected && selected.id !== c.id ? .45 : .85} className={dragging ? undefined : 'cursor-pointer'} {...hitProps(c)}/>)}
+      {countries.map((c, i) => <path key={c.name} d={c.path} fillRule="evenodd" vectorEffect="non-scaling-stroke" strokeLinejoin="round" stroke={c.id === selected?.id ? '#a5d0ff' : c.id === hover?.id ? '#7db8ff' : '#4d6a97'} strokeWidth={c.id === selected?.id ? 1.5 : .72} fill={c.id === selected?.id ? '#1f6feb' : c.id === hover?.id ? '#2a569c' : landColors[i % landColors.length]} className={dragging ? undefined : 'cursor-pointer'} {...hitProps(c)}/>)}
+      {micro.map(c => <circle key={c.name} cx={c.center[0]} cy={c.center[1]} r={Math.max(.28, Math.min(4.4, 5 * scale))} fill={selected?.id === c.id || hover?.id === c.id ? '#a5d0ff' : '#6489bd'} opacity={selected && selected.id !== c.id ? .45 : .85} className={dragging ? undefined : 'cursor-pointer'} {...hitProps(c)}/>)}
       {!selected && view.w > (compact ? 420 : 720) && <g pointerEvents="none">{(compact ? mapLabels.slice(0, 6) : mapLabels).map(([name, lon, lat], i) => {
         const [x, y] = project(lon, lat)
         return <text key={`${name}${lon}`} x={x} y={y} textAnchor="middle" fill={i < 6 ? '#a9bddc' : '#6d8bb6'} fontSize={compact ? 10 * scale : i < 6 ? 10 : 9} fontWeight={i < 6 ? 800 : 600} letterSpacing={i < 6 ? 2.1 : 2.6} fontStyle={i < 6 ? 'normal' : 'italic'}>{name}</text>
       })}</g>}
       {selected && <g pointerEvents="none"><circle cx={selected.center[0]} cy={selected.center[1]} r={scale * 9} fill="#ffffff" stroke="#0b3d91" strokeWidth={scale * 1.5}/><circle cx={selected.center[0]} cy={selected.center[1]} r={scale * 4} fill="#0b3d91"/></g>}
     </svg>
-    <div className="pointer-events-none absolute left-4 top-4 flex max-sm:hidden min-h-10 items-center gap-2.5 rounded-md border border-line bg-panel px-3 text-sm font-bold shadow-sm sm:left-5 sm:top-5"><span className="text-accent"><Icon name={selected ? 'pin' : 'layers'} size={17}/></span>{selected ? selected.name : 'World map'}</div>
+    <div className="pointer-events-none absolute left-4 top-4 flex max-w-[calc(100%-6.5rem)] max-sm:hidden min-h-10 items-center gap-2.5 rounded-md border border-line bg-panel px-3 text-sm font-bold shadow-sm sm:left-5 sm:top-5"><span className="text-accent"><Icon name={selected ? 'pin' : 'layers'} size={17}/></span><span className="truncate">{selected ? selected.name : 'World map'}</span></div>
     <div className="absolute right-4 top-4 flex max-sm:right-3 max-sm:top-3 flex-col gap-2 sm:right-5 sm:top-5">
       <div className={`overflow-hidden rounded-md border border-line bg-panel shadow-sm ${selected ? 'max-sm:hidden' : ''}`}>
         <button onClick={() => zoom(.72)} className="grid size-11 place-items-center hover:bg-raised" aria-label="Zoom in" title="Zoom in"><Icon name="plus" size={18}/></button>
@@ -223,6 +225,15 @@ const indicators: { name: string; note: string; source: string; icon: IconName; 
 function valueText(value: number, i: number) {
   if (i === 0) return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 2 }).format(value)
   return i === 1 ? value.toFixed(3) : `${value.toFixed(1)}%`
+}
+const isOld = (values: number[][]) => values.length > 0 && values.at(-1)![0] < lastYear - 2
+function changeText(values: number[][], i: number) {
+  const latest = values.at(-1), before = values.at(-2)
+  if (!latest || !before || before[0] !== latest[0] - 1) return ''
+  // Rates change in percentage points, using the rounded values people see. Amounts change in percent.
+  const rate = i > 1, change = rate ? Number(latest[1].toFixed(1)) - Number(before[1].toFixed(1)) : (latest[1] / before[1] - 1) * 100
+  const size = Math.abs(change).toFixed(1)
+  return size === '0.0' ? `No change from ${before[0]}` : `${change > 0 ? 'Up' : 'Down'} ${size}${rate ? ' pts' : '%'} from ${before[0]}`
 }
 function Sparkline({ values }: { values: number[][] }) {
   if (values.length < 2) return null
@@ -317,24 +328,28 @@ function useCountryData(country: Country | null) {
   }
 }
 function CountryPanel({ country, data, failed, onRetry, onClose, onReport }: { country: Country; data: CountryData | null; failed: boolean; onRetry: () => void; onClose: () => void; onReport: () => void }) {
+  const empty = !!data && data.metrics.every(values => !values.length)
   return <section aria-label={`${country.name} economic data`} className="flex min-w-0 flex-col bg-panel px-5 py-5 max-sm:px-4 sm:px-8 sm:py-7 lg:px-9">
     <div className="flex flex-col-reverse items-start justify-between gap-3 border-b border-line pb-5 sm:flex-row">
-      <div className="flex min-w-0 items-center gap-4"><span aria-hidden="true" className="grid min-h-13 min-w-13 shrink-0 place-items-center rounded-md border border-line bg-canvas text-3xl">{flag(country)}</span><div><div className="font-mono text-xs font-medium uppercase tracking-[0.13em] text-accent">Country profile</div><h2 className="mt-1 font-display text-2xl font-extrabold leading-tight tracking-[-0.04em] sm:text-[34px]">{country.name}</h2><p className="mt-1 text-sm text-muted">{country.subregion} <span aria-hidden="true">·</span> {country.id}</p></div></div>
+      <div className="flex min-w-0 items-center gap-4"><span aria-hidden="true" className="grid min-h-13 min-w-13 shrink-0 place-items-center rounded-md border border-line bg-canvas text-3xl">{flag(country)}</span><div><div className="font-mono text-xs font-medium uppercase tracking-[0.13em] text-accent">Country profile</div><h2 id="country-heading" tabIndex={-1} className="mt-1 outline-none! font-display text-2xl font-extrabold leading-tight tracking-[-0.04em] sm:text-[34px]">{country.name}</h2><p className="mt-1 text-sm text-muted">{country.subregion} <span aria-hidden="true">·</span> {country.id}</p></div></div>
       <button onClick={onClose} className={`${plainButton} shrink-0 max-sm:hidden`}><Icon name="back" size={17}/>Back to world map</button>
     </div>
     <div className="pt-5"><h3 className="font-display text-[22px] font-extrabold tracking-tight">Economic data</h3><p className="mt-1 text-sm text-muted">Annual GDP, inflation, and unemployment, {firstYear}–{lastYear}, with the latest available value for each.</p></div>
-    {!data && <div role="status" className="mt-4 grid min-h-80 place-content-center justify-items-center gap-3 rounded-md border border-line p-5 text-center text-sm text-muted">{failed ? <><p>Economic data for {country.name} couldn't be loaded. Check your connection and try again.</p><button onClick={onRetry} className={plainButton}>Try again</button></> : <p>Loading economic data…</p>}</div>}
-    {data && <><div className="mt-4 grid gap-3 sm:grid-cols-2">
+    {parentOf(country) && <p className="mt-4 flex items-start gap-2.5 rounded-md border border-[#2b5aa8] bg-[#0d2347] px-3.5 py-2.5 text-sm text-[#a5d0ff]"><Icon name="info" size={18}/>{country.name} has no figures of its own. These are for {parentOf(country)?.name} as a whole.</p>}
+    {!data && failed && <div role="status" className="mt-4 grid min-h-80 place-content-center justify-items-center gap-3 rounded-md border border-line p-5 text-center text-sm text-muted"><p>Economic data for {country.name} couldn't be loaded. Check your connection and try again.</p><button onClick={onRetry} className={plainButton}>Try again</button></div>}
+    {!data && !failed && <div role="status" className="mt-4 grid animate-pulse gap-3 sm:grid-cols-2"><span className="sr-only">Loading economic data…</span><div className="h-84 rounded-md border border-line bg-raised/40 sm:col-span-2"/><div className="h-80 rounded-md border border-line bg-raised/40"/><div className="h-80 rounded-md border border-line bg-raised/40"/></div>}
+    {empty && <div className="mt-4 grid min-h-60 place-content-center gap-1.5 rounded-md border border-line p-5 text-center"><p className="font-bold">No economic data for {country.name}</p><p className="text-sm text-muted">The World Bank and Penn World Table don't publish these figures for it.</p></div>}
+    {data && !empty && <><div className="mt-4 grid gap-3 sm:grid-cols-2">
       {[...trends, 1].map(i => {
         const m = indicators[i], values = data.metrics[i], latest = values.at(-1)
-        return <div key={m.name} className={`min-w-0 rounded-md border border-line p-3.5 sm:p-4 ${i < 2 ? 'sm:col-span-2' : ''}`}><div className="flex items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-md bg-raised text-accent"><Icon name={m.icon} size={17}/></span><h4 className="text-sm font-bold">{m.name}</h4></div><div className="mt-3 flex items-end justify-between gap-2"><div><div className="font-display text-[24px] font-extrabold leading-tight tracking-[-0.04em]">{latest ? valueText(latest[1], i) : '—'}</div><p className="mt-1 text-sm text-muted">{latest ? `${m.note} · ${latest[0]}` : 'No data in this snapshot'}</p></div>{i === 1 && <Sparkline values={values}/>}</div>{i === 0 && values.length > 0 ? <div className="mt-4 grid gap-x-6 gap-y-5 lg:grid-cols-2">
+        return <div key={m.name} className={`min-w-0 rounded-md border border-line p-3.5 sm:p-4 ${i < 2 ? 'sm:col-span-2' : ''}`}><div className="flex items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-md bg-raised text-accent"><Icon name={m.icon} size={17}/></span><h4 className="text-sm font-bold">{m.name}</h4>{isOld(values) && <span className="ml-auto rounded border border-[#8a6420] bg-[#2b200c] px-2 py-0.5 text-xs font-bold text-[#ffd27a]">Last reported {latest![0]}</span>}</div><div className="mt-3 flex items-end justify-between gap-2"><div><div className="font-display text-[24px] font-extrabold leading-tight tracking-[-0.04em]">{latest ? valueText(latest[1], i) : '—'}</div><p className="mt-1 text-sm text-muted">{latest ? `${m.note} · ${latest[0]}` : 'No data available'}</p>{changeText(values, i) && <p className="mt-0.5 text-sm font-bold text-[#a5d0ff]">{changeText(values, i)}</p>}</div>{i === 1 && <Sparkline values={values}/>}</div>{i === 0 && values.length > 0 ? <div className="mt-4 grid gap-x-6 gap-y-5 lg:grid-cols-2">
           <div className="min-w-0"><h5 className="text-sm font-bold">Total output</h5><TrendChart values={values} i={0} name="Real GDP"/></div>
           <div className="min-w-0"><h5 className="text-sm font-bold">Annual growth</h5><TrendChart values={growth(values)} i={growthFormat} name="Real GDP growth"/></div>
         </div> : i !== 1 && <TrendChart values={values} i={i}/>}</div>
       })}
     </div>
     <TrendTable country={data}/></>}
-    <div className="mt-auto flex flex-wrap items-center justify-between gap-4 pt-5 max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-40 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:px-4 max-sm:py-3"><p className="flex max-sm:hidden items-center gap-2 text-sm text-muted"><Icon name="info" size={17}/> World Bank & Penn World Table</p><button onClick={onReport} disabled={!data} className={`${primaryButton} ml-auto max-sm:w-full disabled:opacity-50`}><Icon name="file" size={18}/>Generate Report<Icon name="arrow" size={17}/></button></div>
+    <div className="mt-auto flex flex-wrap items-center justify-between gap-4 pt-5 max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-40 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:px-4 max-sm:py-3"><p className="flex max-sm:hidden items-center gap-2 text-sm text-muted"><Icon name="info" size={17}/> World Bank & Penn World Table</p><button onClick={onReport} disabled={!data || empty} className={`${primaryButton} ml-auto max-sm:w-full disabled:opacity-50`}><Icon name="file" size={18}/>Generate Report<Icon name="arrow" size={17}/></button></div>
   </section>
 }
 
@@ -349,18 +364,23 @@ function memoText(country: CountryData): Record<Section, string[]> {
     unemployment && `unemployment of ${valueText(unemployment[1], 2)} in ${unemployment[0]}`,
     inflation && `inflation of ${valueText(inflation[1], 3)} in ${inflation[0]}`,
   ].filter((s): s is string => !!s)
+  const old = indicators.flatMap((m, i) => isOld(country.metrics[i]) ? [`${m.name} (${country.metrics[i].at(-1)![0]})`] : [])
+  const notes = [
+    parentOf(country) && `${country.name} has no figures of its own, so this memo uses figures for ${parentOf(country)?.name} as a whole.`,
+    old.length > 0 && `These figures are several years old and may not reflect current conditions: ${old.join(', ')}.`,
+  ].filter((s): s is string => !!s)
   return {
-    'Executive summary': [`This memo summarizes the available macroeconomic indicators for ${country.name} (${country.subregion}). ${brief.length ? `The latest observations include ${new Intl.ListFormat('en', { type: 'conjunction' }).format(brief)}.` : 'The bundled sources do not have observations for the selected indicators.'} This is a data snapshot, not an overall country risk rating.`],
+    'Executive summary': [`This memo summarizes the available macroeconomic indicators for ${country.name} (${country.subregion}). ${brief.length ? `The latest observations include ${new Intl.ListFormat('en', { type: 'conjunction' }).format(brief)}.` : 'The sources do not have observations for the selected indicators.'} This is a data snapshot, not an overall country risk rating.`, ...notes],
     'Economic indicators': indicators.map((m, i) => { const v = country.metrics[i].at(-1); return `${m.name}: ${v ? `${valueText(v[1], i)} (${v[0]}; ${m.note})` : 'Not available'}.` }),
     'Risk considerations': [
-      inflation ? `Price stability: Consumer prices changed ${valueText(inflation[1], 3)} in ${inflation[0]}. Check the latest release and distinguish persistent inflation from temporary shocks.` : 'Price stability: No inflation observation is available in this snapshot. Check the national statistics office.',
-      unemployment ? `Labor market: Unemployment was ${valueText(unemployment[1], 2)} in ${unemployment[0]}. Compare with participation and employment trends before drawing conclusions.` : 'Labor market: No unemployment observation is available in this snapshot. Verify coverage with national labor statistics.',
+      inflation ? `Price stability: Consumer prices changed ${valueText(inflation[1], 3)} in ${inflation[0]}. Check the latest release and distinguish persistent inflation from temporary shocks.` : 'Price stability: No inflation observation is available. Check the national statistics office.',
+      unemployment ? `Labor market: Unemployment was ${valueText(unemployment[1], 2)} in ${unemployment[0]}. Compare with participation and employment trends before drawing conclusions.` : 'Labor market: No unemployment observation is available. Verify coverage with national labor statistics.',
       'Scope: These indicators do not cover political stability, sovereign debt, exchange rates, or external financing. Assess those separately before making a decision.',
     ],
     'Sources & methodology': [
       'World Bank, World Development Indicators: GDP in constant 2015 US dollars (NY.GDP.MKTP.KD); modeled ILO unemployment (SL.UEM.TOTL.ZS); consumer price inflation (FP.CPI.TOTL.ZG).',
       'Penn World Table 11.0 (doi:10.34894/FABVLR): total factor productivity at constant national prices, indexed to 2021 = 1 (rtfpna).',
-      'Each indicator uses the latest observation in the bundled dataset. Years may differ, and missing observations are not imputed.',
+      'Each indicator uses the latest observation available in the app. Years may differ, and missing observations are not imputed.',
     ],
   }
 }
@@ -422,7 +442,7 @@ function Report({ country, onBack }: { country: CountryData; onBack: () => void 
     finally { setExporting(false) }
   }
   return <main className="flex min-h-dvh flex-col">
-    <header className="border-b border-line bg-panel"><div className="mx-auto flex min-h-[69px] max-w-[1700px] flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-9"><Brand/><button className={plainButton} onClick={onBack}><Icon name="back" size={17}/>Back to map</button></div></header>
+    <header className="border-b border-line bg-panel"><div className="mx-auto flex min-h-[69px] max-w-[1700px] flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-9"><Brand/><button className={plainButton} onClick={onBack}><Icon name="back" size={17}/>Back to country</button></div></header>
     <div className="flex flex-1 flex-col lg:grid lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[350px_minmax(0,1fr)]">
       <aside className="flex flex-col border-b border-line bg-panel p-5 max-sm:p-4 sm:p-7 lg:border-r lg:border-b-0">
         <div className="flex items-center gap-2 font-mono text-xs font-medium uppercase tracking-[0.15em] text-accent"><Icon name="file" size={17}/> Memo workspace</div>
@@ -443,7 +463,7 @@ function Report({ country, onBack }: { country: CountryData; onBack: () => void 
           <article className="paper text-ink rounded-sm border border-line bg-panel px-5 py-7 shadow-[0_12px_40px_#0009] sm:px-10 sm:py-10 lg:px-13">
             <div className="border-b-2 border-accent pb-6"><div className="font-mono text-xs font-medium uppercase tracking-[0.16em] text-accent">AtlasRisk / Country risk memo</div><h2 className="mt-2 font-display text-[clamp(2rem,5vw,3.4rem)] font-extrabold leading-tight tracking-[-0.055em]">{country.name}</h2><p className="mt-2 text-sm text-muted">{country.subregion} · {dateLabel(date)}</p></div>
             {order.map((s, i) => <section key={s} className="border-b border-line py-5 last:border-b-0"><h3 className="mb-3 flex gap-3 font-display text-[19px] font-extrabold"><span className="text-accent">{String(i + 1).padStart(2, '0')}</span>{s}</h3>
-              {s === 'Economic indicators' ? <dl className="divide-y divide-line">{indicators.map((m, j) => { const v = country.metrics[j].at(-1); return <div key={m.name} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 py-2 text-sm"><div><dt className="font-bold">{m.name}</dt><dd className="text-muted">{m.note}</dd></div><dd className="text-right font-bold">{v ? <>{valueText(v[1], j)} <span className="block font-normal text-muted sm:inline">({v[0]})</span></> : 'Not available'}</dd></div> })}</dl> : sections[s].map(text => <p key={text} className="mb-2 text-sm leading-[1.7] text-muted last:mb-0">{text}</p>)}
+              {s === 'Economic indicators' ? <dl className="divide-y divide-line">{indicators.map((m, j) => { const v = country.metrics[j].at(-1); return <div key={m.name} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2 text-sm"><dt className="font-bold">{m.name}</dt><dd className="col-start-1 text-muted">{m.note}</dd><dd className="col-start-2 row-span-2 row-start-1 text-right font-bold">{v ? <>{valueText(v[1], j)} <span className="block font-normal text-muted sm:inline">({v[0]})</span></> : 'Not available'}</dd></div> })}</dl> : sections[s].map(text => <p key={text} className="mb-2 text-sm leading-[1.7] text-muted last:mb-0">{text}</p>)}
             </section>)}
           </article>
         </div>
@@ -456,26 +476,58 @@ function SourceLink({ href, children }: { href: string; children: ReactNode }) {
   return <a className="inline-flex min-h-11 items-center gap-1.5 rounded font-bold text-muted hover:underline" href={href} target="_blank" rel="noreferrer">{children}<Icon name="external" size={13}/></a>
 }
 
+// The address bar holds the current view, so Back, reload, and shared links all work.
+type Place = { country: Country | null; report: boolean }
+const placeName = (country: Country) => parentOf(country) ? country.name : country.id
+function readPlace(): Place {
+  const query = new URLSearchParams(window.location.search), name = query.get('country')
+  const country = name ? find(name.toUpperCase()) ?? countries.find(c => c.name === name) ?? null : null
+  return { country, report: !!country && query.get('view') === 'report' }
+}
+function placeUrl({ country, report }: Place) {
+  if (!country) return window.location.pathname
+  return `${window.location.pathname}?${new URLSearchParams({ country: placeName(country), ...(report && { view: 'report' }) })}`
+}
+
 export default function App() {
   return <AuthGate>{email => <Explorer email={email}/>}</AuthGate>
 }
 function Explorer({ email }: { email: string }) {
-  const [selected, setSelected] = useState<Country | null>(null)
-  const [report, setReport] = useState(false)
+  const [{ country: selected, report }, setPlace] = useState(readPlace)
   const [mapVersion, setMapVersion] = useState(0)
   const { data, failed, retry } = useCountryData(selected)
   const explorerHeading = useRef<HTMLHeadingElement>(null)
-  function select(country: Country | null) {
-    setSelected(country); setMapVersion(v => v + 1)
+  useEffect(() => {
+    const back = () => { setPlace(readPlace()); setMapVersion(v => v + 1) }
+    window.addEventListener('popstate', back)
+    return () => window.removeEventListener('popstate', back)
+  }, [])
+  useEffect(() => {
+    document.title = selected ? `${selected.name}${report ? ' memo' : ''} — Atlas Risk` : 'Atlas Risk — Country Risk Explorer'
+  }, [selected, report])
+  function go(next: Place) {
+    window.history.pushState({ inApp: true }, '', placeUrl(next))
+    // Render now so the new heading exists and can take focus.
+    flushSync(() => { setPlace(next); setMapVersion(v => v + 1) })
+  }
+  function select(country: Country) {
+    if (country !== selected) go({ country, report: false })
+    document.getElementById('country-heading')?.focus({ preventScroll: true })
     if (window.matchMedia('(width < 40rem)').matches) window.scrollTo(0, 0)
   }
   function returnToWorldMap() {
-    flushSync(() => select(null)) // the heading is hidden on phones until this renders
+    go({ country: null, report: false })
     explorerHeading.current?.focus({ preventScroll: true })
     window.scrollTo(0, 0)
   }
-  function switchView(next: boolean) { setReport(next); window.scrollTo(0, 0) }
-  if (report && data) return <Report country={data} onBack={() => switchView(false)}/>
+  function openReport() { go({ country: selected, report: true }); window.scrollTo(0, 0) }
+  function closeReport() {
+    // Undo the step that opened the report. A report opened from a link has no such step.
+    if (window.history.state?.inApp) window.history.back()
+    else go({ country: selected, report: false })
+    window.scrollTo(0, 0)
+  }
+  if (report && data) return <Report country={data} onBack={closeReport}/>
   return <div className="flex min-h-dvh flex-col">
     <header className="border-b border-line bg-panel">
       <div className="mx-auto flex min-h-[69px] max-w-[1700px] items-center justify-between gap-4 px-4 sm:px-8 lg:px-12">
@@ -483,7 +535,7 @@ function Explorer({ email }: { email: string }) {
         <div className="flex h-[69px] items-center gap-3 sm:gap-6"><span className="hidden h-full items-center gap-2 border-b-2 border-accent px-1 pt-0.5 text-sm font-bold text-accent sm:flex" aria-current="page"><Icon name="globe" size={17}/> Explore map</span><span className="hidden max-w-60 truncate text-sm text-muted md:block" title={email}>{email}</span><button onClick={() => void supabase?.auth.signOut({ scope: 'local' })} aria-label="Sign out" className={`${plainButton} max-sm:w-11 max-sm:px-0`}><Icon name="logout" size={17}/><span className="max-sm:hidden">Sign out</span></button></div>
       </div>
     </header>
-    {selected && <div className="sticky top-0 z-30 flex items-center gap-3 border-b border-line bg-panel px-4 py-1.5 sm:hidden"><button onClick={returnToWorldMap} className="-ml-1 flex min-h-11 shrink-0 items-center gap-1.5 rounded px-1 text-sm font-bold text-accent"><Icon name="back" size={18}/>World map</button><span aria-hidden="true" className="ml-auto truncate text-sm font-bold">{flag(selected)} {selected.name}</span></div>}
+    {selected && <nav aria-label="Country" className="sticky top-0 z-30 flex items-center gap-3 border-b border-line bg-panel px-4 py-1.5 sm:hidden"><h1 className="sr-only">Country Risk Explorer</h1><button onClick={returnToWorldMap} className="-ml-1 flex min-h-11 shrink-0 items-center gap-1.5 rounded px-1 text-sm font-bold text-accent"><Icon name="back" size={18}/>World map</button><span aria-hidden="true" className="ml-auto truncate text-sm font-bold">{flag(selected)} {selected.name}</span></nav>}
     <main className="mx-auto w-full max-w-[1700px] flex-1 px-4 sm:px-8 lg:px-12">
       <div className={`flex flex-col gap-4 pb-6 pt-7 max-sm:pb-4 max-sm:pt-5 ${selected ? 'max-sm:hidden' : ''} sm:flex-row sm:items-end sm:justify-between sm:gap-6 lg:pb-7 lg:pt-9`}>
         <div><div className="flex items-center gap-2 font-mono text-xs font-medium uppercase tracking-[0.19em] text-accent max-sm:hidden"><span className="h-px w-5 bg-accent"/> Global intelligence</div><h1 ref={explorerHeading} tabIndex={-1} className="mt-2 font-display text-[clamp(2rem,4vw,3.1rem)] font-extrabold leading-[1.12] tracking-[-0.058em]">Country Risk Explorer</h1><p className="mt-3 max-w-[610px] text-[15px] leading-relaxed text-muted sm:text-base">Explore economic indicators and build a country risk memo.</p></div>
@@ -491,7 +543,7 @@ function Explorer({ email }: { email: string }) {
       </div>
       <div className={`overflow-hidden rounded-lg border border-line bg-panel shadow-[0_0_40px_#1d63ed1f] ${selected ? 'grid max-sm:-mx-4 max-sm:rounded-none max-sm:border-x-0 max-sm:border-t-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,3fr)]' : ''}`}>
         <WorldMap key={mapVersion} selected={selected} onSelect={select}/>
-        {selected ? <CountryPanel country={selected} data={data} failed={failed} onRetry={retry} onClose={returnToWorldMap} onReport={() => switchView(true)}/> : <div className="flex min-h-[53px] flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 text-sm text-muted sm:px-5"><span className="flex items-center gap-2"><Icon name="cursor" size={17}/> <span className="max-sm:hidden">Select a country on the map to get started</span><span className="sm:hidden">Tap a country. Swipe or pinch to explore.</span></span><span className="hidden items-center gap-2 sm:flex"><Icon name="info" size={16}/> Drag to pan <span aria-hidden="true">·</span> Scroll to zoom</span></div>}
+        {selected ? <CountryPanel country={selected} data={data} failed={failed} onRetry={retry} onClose={returnToWorldMap} onReport={openReport}/> : <div className="flex min-h-[53px] flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 text-sm text-muted sm:px-5"><span className="flex items-center gap-2"><Icon name="cursor" size={17}/> <span className="max-sm:hidden">Select a country on the map to get started</span><span className="sm:hidden">Tap a country. Swipe or pinch to explore.</span></span><span className="hidden items-center gap-2 sm:flex"><Icon name="info" size={16}/> Drag to pan <span aria-hidden="true">·</span> Scroll to zoom</span></div>}
       </div>
       {!selected && <div className="flex flex-wrap items-center gap-2.5 py-5 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none] sm:gap-3"><span className="mr-1 max-sm:hidden font-mono text-xs font-medium uppercase tracking-[0.14em] text-muted">Quick explore</span>{featured.map(c => <button key={c.id} onClick={() => select(c)} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md border border-line bg-panel px-3 text-sm font-bold hover:border-accent hover:bg-raised"><span aria-hidden="true" className="text-base">{flag(c)}</span>{c.name}</button>)}</div>}
     </main>
