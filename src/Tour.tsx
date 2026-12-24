@@ -14,10 +14,11 @@ export const tourSteps: Step[] = [
   { place: 'report', target: 'export', title: 'Export it', body: "Download the memo as a PDF, a Word document, or JSON. That's the whole app.", next: 'Finish' },
 ]
 
+// Remembered per guest session, so each new "Explore as guest" gets the tour once.
 const seenKey = 'atlas-tour-seen'
 // Storage can be blocked by the browser. The tour then simply shows again next time.
-export function tourSeen() { try { return localStorage.getItem(seenKey) === '1' } catch { return false } }
-export function markTourSeen() { try { localStorage.setItem(seenKey, '1') } catch { /* see above */ } }
+export function tourSeen(guestId: string) { try { return localStorage.getItem(seenKey) === guestId } catch { return false } }
+export function markTourSeen(guestId: string) { try { localStorage.setItem(seenKey, guestId) } catch { /* see above */ } }
 
 type Box = { top: number; left: number; width: number; height: number }
 const gap = 14, edge = 12

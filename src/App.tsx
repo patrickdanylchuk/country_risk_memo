@@ -492,9 +492,9 @@ function placeUrl({ country, report }: Place) {
 }
 
 export default function App() {
-  return <AuthGate>{(email, guest) => <Explorer email={email} guest={guest}/>}</AuthGate>
+  return <AuthGate>{(email, guestId) => <Explorer email={email} guestId={guestId}/>}</AuthGate>
 }
-function Explorer({ email, guest }: { email: string; guest: boolean }) {
+function Explorer({ email, guestId }: { email: string; guestId: string | null }) {
   const [{ country: selected, report }, setPlace] = useState(readPlace)
   const [mapVersion, setMapVersion] = useState(0)
   const { data, failed, retry } = useCountryData(selected)
@@ -522,6 +522,12 @@ function Explorer({ email, guest }: { email: string; guest: boolean }) {
     explorerHeading.current?.focus({ preventScroll: true })
     window.scrollTo(0, 0)
   }
+  function signOut() {
+    // Start the next person on the map instead of wherever this one left off.
+    const home: Place = { country: null, report: false }
+    window.history.replaceState(null, '', placeUrl(home)); setPlace(home)
+    void supabase?.auth.signOut({ scope: 'local' })
+  }
   function openReport() { go({ country: selected, report: true }); window.scrollTo(0, 0) }
   function closeReport() {
     // Undo the step that opened the report. A report opened from a link has no such step.
@@ -531,7 +537,7 @@ function Explorer({ email, guest }: { email: string; guest: boolean }) {
   }
   // Tour: it follows the reader, so opening a country or report by hand moves it along too.
   const place: TourPlace = report ? 'report' : selected ? 'country' : 'map'
-  const [step, setStep] = useState<number | null>(() => guest && place === 'map' && !tourSeen() ? 0 : null)
+  const [step, setStep] = useState<number | null>(() => guestId && place === 'map' && !tourSeen(guestId) ? 0 : null)
   useEffect(() => {
     if (step !== null && tourSteps[step].place !== place) setStep(tourSteps.findIndex(s => s.place === place))
   }, [step, place])
@@ -543,14 +549,14 @@ function Explorer({ email, guest }: { email: string; guest: boolean }) {
     window.scrollTo(0, 0) // before rendering: the tour then scrolls to its own target
     go({ country: to === 'map' ? null : selected && hasData ? selected : find('DEU')!, report: to === 'report' })
   }
-  const closeTour = useCallback(() => { markTourSeen(); setStep(null); document.getElementById('tour-button')?.focus({ preventScroll: true }) }, [])
+  const closeTour = useCallback(() => { if (guestId) markTourSeen(guestId); setStep(null); document.getElementById('tour-button')?.focus({ preventScroll: true }) }, [guestId])
   const tour = step !== null && <Tour step={step} onStep={showStep} onClose={closeTour}/>
   if (report && data) return <><Report country={data} onBack={closeReport}/>{tour}</>
   return <><div className="flex min-h-dvh flex-col">
     <header className="border-b border-line bg-panel">
       <div className="mx-auto flex min-h-[69px] max-w-[1700px] items-center justify-between gap-4 px-4 sm:px-8 lg:px-12">
         <Brand/>
-        <div className="flex h-[69px] items-center gap-3 sm:gap-6"><span className="hidden h-full items-center gap-2 border-b-2 border-accent px-1 pt-0.5 text-sm font-bold text-accent sm:flex" aria-current="page"><Icon name="globe" size={17}/> Explore map</span><span className="hidden max-w-60 truncate text-sm text-muted md:block" title={email}>{email}</span><button id="tour-button" aria-label="Start tour" onClick={() => showStep(0)} className={`${plainButton} max-sm:w-11 max-sm:px-0`}><Icon name="help" size={17}/><span className="max-sm:hidden">Tour</span></button><button onClick={() => void supabase?.auth.signOut({ scope: 'local' })} aria-label="Sign out" className={`${plainButton} max-sm:w-11 max-sm:px-0`}><Icon name="logout" size={17}/><span className="max-sm:hidden">Sign out</span></button></div>
+        <div className="flex h-[69px] items-center gap-3 sm:gap-6"><span className="hidden h-full items-center gap-2 border-b-2 border-accent px-1 pt-0.5 text-sm font-bold text-accent sm:flex" aria-current="page"><Icon name="globe" size={17}/> Explore map</span><span className="hidden max-w-60 truncate text-sm text-muted md:block" title={email}>{email}</span><button id="tour-button" aria-label="Start tour" onClick={() => showStep(0)} className={`${plainButton} max-sm:w-11 max-sm:px-0`}><Icon name="help" size={17}/><span className="max-sm:hidden">Tour</span></button><button onClick={signOut} aria-label="Sign out" className={`${plainButton} max-sm:w-11 max-sm:px-0`}><Icon name="logout" size={17}/><span className="max-sm:hidden">Sign out</span></button></div>
       </div>
     </header>
     {selected && <nav aria-label="Country" className="sticky top-0 z-30 flex items-center gap-3 border-b border-line bg-panel px-4 py-1.5 sm:hidden"><h1 className="sr-only">Country Risk Explorer</h1><button onClick={returnToWorldMap} className="-ml-1 flex min-h-11 shrink-0 items-center gap-1.5 rounded px-1 text-sm font-bold text-accent"><Icon name="back" size={18}/>World map</button><span aria-hidden="true" className="ml-auto truncate text-sm font-bold">{flag(selected)} {selected.name}</span></nav>}
