@@ -33,6 +33,13 @@ export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
 export const plainButton = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-line bg-panel px-3.5 text-sm font-bold text-ink hover:bg-raised'
 export const primaryButton = 'inline-flex min-h-12 items-center justify-center gap-2.5 rounded-md bg-action px-5 text-sm font-bold text-white hover:bg-action-hover'
 
-export function Brand() {
-  return <div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-md border border-[#2b5aa8] bg-[#0d2347] text-accent"><Icon name="globe" size={23}/></span><div className="font-display text-[19px] font-extrabold tracking-[-0.055em]">Atlas<span className="ml-0.5 text-accent">Risk</span></div></div>
+// Matches the browser tab icon, public/favicon.png.
+function Atom() {
+  return <svg width="26" height="26" viewBox="0 0 96 96" fill="none" stroke="currentColor" strokeWidth="6.5" aria-hidden="true">{[0, 60, 120].map(turn => <ellipse key={turn} cx="48" cy="48" rx="43" ry="17" transform={`rotate(${turn} 48 48)`}/>)}<circle cx="48" cy="48" r="9.5" fill="currentColor" stroke="none"/></svg>
+}
+export function Brand({ onHome }: { onHome?: () => void }) {
+  const logo = <><span className="grid size-10 place-items-center rounded-md border border-[#2b5aa8] bg-[#0d2347] text-accent"><Atom/></span><span className="font-display text-[19px] font-extrabold tracking-[-0.055em]">Atlas<span className="ml-0.5 text-accent">Risk</span></span></>
+  if (!onHome) return <div className="flex items-center gap-3">{logo}</div>
+  // A real link, so opening it in a new tab still works.
+  return <a href={window.location.pathname} aria-label="AtlasRisk home" onClick={e => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); onHome() } }} className="flex min-h-11 items-center gap-3 rounded-md">{logo}</a>
 }

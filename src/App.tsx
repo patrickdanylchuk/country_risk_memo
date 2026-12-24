@@ -392,7 +392,7 @@ function download(name: string, content: string, type: string) {
   const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
-function Report({ country, onBack }: { country: CountryData; onBack: () => void }) {
+function Report({ country, onBack, onHome }: { country: CountryData; onBack: () => void; onHome: () => void }) {
   const [order, setOrder] = useState<Section[]>([...sectionNames])
   const [over, setOver] = useState<Section | null>(null)
   const [menu, setMenu] = useState(false)
@@ -444,7 +444,7 @@ function Report({ country, onBack }: { country: CountryData; onBack: () => void 
     finally { setExporting(false) }
   }
   return <main className="flex min-h-dvh flex-col">
-    <header className="border-b border-line bg-panel"><div className="mx-auto flex min-h-[69px] max-w-[1700px] flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-9"><Brand/><button className={plainButton} onClick={onBack}><Icon name="back" size={17}/>Back to country</button></div></header>
+    <header className="border-b border-line bg-panel"><div className="mx-auto flex min-h-[69px] max-w-[1700px] flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-9"><Brand onHome={onHome}/><button className={plainButton} onClick={onBack}><Icon name="back" size={17}/>Back to country</button></div></header>
     <div className="flex flex-1 flex-col lg:grid lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[350px_minmax(0,1fr)]">
       <aside className="flex flex-col border-b border-line bg-panel p-5 max-sm:p-4 sm:p-7 lg:border-r lg:border-b-0">
         <div className="flex items-center gap-2 font-mono text-xs font-medium uppercase tracking-[0.15em] text-accent"><Icon name="file" size={17}/> Memo workspace</div>
@@ -518,7 +518,8 @@ function Explorer({ email, guestId }: { email: string; guestId: string | null })
     if (window.matchMedia('(width < 40rem)').matches) window.scrollTo(0, 0)
   }
   function returnToWorldMap() {
-    go({ country: null, report: false })
+    if (selected) go({ country: null, report: false })
+    else setMapVersion(v => v + 1) // already home: just reset the map view
     explorerHeading.current?.focus({ preventScroll: true })
     window.scrollTo(0, 0)
   }
@@ -551,11 +552,11 @@ function Explorer({ email, guestId }: { email: string; guestId: string | null })
   }
   const closeTour = useCallback(() => { if (guestId) markTourSeen(guestId); setStep(null); document.getElementById('tour-button')?.focus({ preventScroll: true }) }, [guestId])
   const tour = step !== null && <Tour step={step} onStep={showStep} onClose={closeTour}/>
-  if (report && data) return <><Report country={data} onBack={closeReport}/>{tour}</>
+  if (report && data) return <><Report country={data} onBack={closeReport} onHome={returnToWorldMap}/>{tour}</>
   return <><div className="flex min-h-dvh flex-col">
     <header className="border-b border-line bg-panel">
       <div className="mx-auto flex min-h-[69px] max-w-[1700px] items-center justify-between gap-4 px-4 sm:px-8 lg:px-12">
-        <Brand/>
+        <Brand onHome={returnToWorldMap}/>
         <div className="flex h-[69px] items-center gap-3 sm:gap-6"><span className="hidden h-full items-center gap-2 border-b-2 border-accent px-1 pt-0.5 text-sm font-bold text-accent sm:flex" aria-current="page"><Icon name="globe" size={17}/> Explore map</span><span className="hidden max-w-60 truncate text-sm text-muted md:block" title={email}>{email}</span><button id="tour-button" aria-label="Start tour" onClick={() => showStep(0)} className={`${plainButton} max-sm:w-11 max-sm:px-0`}><Icon name="help" size={17}/><span className="max-sm:hidden">Tour</span></button><button onClick={signOut} aria-label="Sign out" className={`${plainButton} max-sm:w-11 max-sm:px-0`}><Icon name="logout" size={17}/><span className="max-sm:hidden">Sign out</span></button></div>
       </div>
     </header>
