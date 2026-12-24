@@ -7,6 +7,7 @@ type Step = { place: TourPlace; target: string; title: string; body: string; tou
 // Each target matches a data-tour attribute in the app.
 export const tourSteps: Step[] = [
   { place: 'map', target: 'search', title: 'Find a country', body: 'Type a name here to jump straight to any country. You can also press / to start searching.', touchBody: 'Type a name here to jump straight to any country.' },
+  { place: 'map', target: 'layers', title: 'Compare the whole world', body: 'Color the map by growth, inflation, unemployment, or productivity. Green is good and red is bad.' },
   { place: 'map', target: 'map', title: 'Or explore the map', body: 'Drag to move and scroll to zoom. Click a country to open it, or continue with Germany as an example.', touchBody: 'Swipe sideways to move and pinch to zoom. Tap a country to open it, or continue with Germany as an example.', next: 'Open Germany' },
   { place: 'country', target: 'data', title: 'Read the figures', body: 'Each card shows the latest value, how it changed, and its history over time. Point at a chart to see any year.', touchBody: 'Each card shows the latest value, how it changed, and its history over time. Tap a chart to see any year.' },
   { place: 'country', target: 'generate', title: 'Turn it into a memo', body: 'This writes a short country risk memo from the figures you just saw.', next: 'Generate memo' },

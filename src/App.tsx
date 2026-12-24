@@ -5,6 +5,8 @@ import rawCountries from './data/countries.json'
 import { loadMetrics } from './data/economicData'
 import type { Metrics } from './data/economicData'
 import AuthGate from './AuthGate'
+import { findLayer, layers, legend, loadLayer, noDataColor } from './layers'
+import type { Layer, LayerValue } from './layers'
 import { supabase } from './supabase'
 import Tour, { markTourSeen, tourSeen, tourSteps } from './Tour'
 import type { TourPlace } from './Tour'
@@ -89,7 +91,8 @@ const mapLabels = [
 ] as const
 const landColors = ['#1c2d4b', '#203354', '#1a2945', '#22375a', '#1e304f']
 type View = { x: number; y: number; w: number }
-function WorldMap({ selected, onSelect }: { selected: Country | null; onSelect: (country: Country) => void }) {
+function WorldMap({ selected, shading, onSelect }: { selected: Country | null; shading: Map<string, LayerValue> | null; onSelect: (country: Country) => void }) {
+  const shade = (c: Country) => shading!.get(c.id)?.color ?? noDataColor
   const viewport = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; y: number; at: View; moved: boolean } | null>(null)
   const suppress = useRef(false)
@@ -196,9 +199,10 @@ function WorldMap({ selected, onSelect }: { selected: Country | null; onSelect: 
       <defs><radialGradient id="water"><stop stopColor="#081122"/><stop offset="1" stopColor="#04070e"/></radialGradient></defs>
       <rect x="-2500" y="-5000" width="6200" height="11000" fill="url(#water)" pointerEvents="none"/>
       <g fill="none" stroke="#24406b" strokeWidth=".65" opacity=".62" pointerEvents="none">{graticules.map((d, i) => <path key={i} d={d} vectorEffect="non-scaling-stroke"/>)}</g>
-      {countries.map((c, i) => <path key={c.name} d={c.path} fillRule="evenodd" vectorEffect="non-scaling-stroke" strokeLinejoin="round" stroke={c.id === selected?.id ? '#a5d0ff' : c.id === hover?.id ? '#7db8ff' : '#4d6a97'} strokeWidth={c.id === selected?.id ? 1.5 : .72} fill={c.id === selected?.id ? '#1f6feb' : c.id === hover?.id ? '#2a569c' : landColors[i % landColors.length]} className={dragging ? undefined : 'cursor-pointer'} {...hitProps(c)}/>)}
-      {micro.map(c => <circle key={c.name} cx={c.center[0]} cy={c.center[1]} r={Math.max(.28, Math.min(4.4, 5 * scale))} fill={selected?.id === c.id || hover?.id === c.id ? '#a5d0ff' : '#6489bd'} opacity={selected && selected.id !== c.id ? .45 : .85} className={dragging ? undefined : 'cursor-pointer'} {...hitProps(c)}/>)}
+      {countries.map((c, i) => <path key={c.name} d={c.path} fillRule="evenodd" vectorEffect="non-scaling-stroke" strokeLinejoin="round" stroke={shading ? c.id === hover?.id ? '#ffffff' : '#0b1220' : c.id === selected?.id ? '#a5d0ff' : c.id === hover?.id ? '#7db8ff' : '#4d6a97'} strokeWidth={c.id === selected?.id || (shading && c.id === hover?.id) ? 1.5 : .72} fill={shading ? shade(c) : c.id === selected?.id ? '#1f6feb' : c.id === hover?.id ? '#2a569c' : landColors[i % landColors.length]} className={dragging ? undefined : 'cursor-pointer'} {...hitProps(c)}/>)}
+      {micro.map(c => <circle key={c.name} cx={c.center[0]} cy={c.center[1]} r={Math.max(.28, Math.min(4.4, 5 * scale))} fill={shading ? shade(c) : selected?.id === c.id || hover?.id === c.id ? '#a5d0ff' : '#6489bd'} stroke={shading ? c.id === hover?.id ? '#ffffff' : shading.has(c.id) ? '#0b1220' : '#4d6a97' : undefined} strokeWidth={shading ? 1 : undefined} vectorEffect="non-scaling-stroke" opacity={shading ? 1 : selected && selected.id !== c.id ? .45 : .85} className={dragging ? undefined : 'cursor-pointer'} {...hitProps(c)}/>)}
       {!selected && view.w > (compact ? 420 : 720) && <g pointerEvents="none">{(compact ? mapLabels.slice(0, 6) : mapLabels).map(([name, lon, lat], i) => {
+        if (shading && i < 6) return null // unreadable on top of the colors
         const [x, y] = project(lon, lat)
         return <text key={`${name}${lon}`} x={x} y={y} textAnchor="middle" fill={i < 6 ? '#a9bddc' : '#6d8bb6'} fontSize={compact ? 10 * scale : i < 6 ? 10 : 9} fontWeight={i < 6 ? 800 : 600} letterSpacing={i < 6 ? 2.1 : 2.6} fontStyle={i < 6 ? 'normal' : 'italic'}>{name}</text>
       })}</g>}
@@ -212,9 +216,38 @@ function WorldMap({ selected, onSelect }: { selected: Country | null; onSelect: 
       </div>
       <button onClick={() => setCamera(null)} className="grid size-11 place-items-center rounded-md border border-line bg-panel shadow-sm hover:bg-raised" aria-label="Reset map view" title="Reset map view"><Icon name="focus" size={18}/></button>
     </div>
-    <div className="pointer-events-none absolute bottom-4 left-4 flex max-sm:hidden items-center gap-2 rounded-md border border-line bg-panel px-2.5 py-1.5 text-sm text-muted sm:bottom-5 sm:left-5"><span className={`size-3 rounded-[3px] border ${selected ? 'border-[#a5d0ff] bg-[#1f6feb]' : 'border-[#4d6a97] bg-[#203354]'}`}/>{selected ? 'Selected country' : 'Political borders'}</div>
-    {hover && !dragging && <div className="pointer-events-none absolute bottom-17 left-1/2 max-w-[75%] -translate-x-1/2 rounded-md border border-chart-axis bg-raised px-3.5 py-2 text-center text-sm font-bold text-white shadow-lg">{hover.name}</div>}
+    <div className={`pointer-events-none absolute bottom-4 left-4 ${shading ? 'hidden' : 'flex'} max-sm:hidden items-center gap-2 rounded-md border border-line bg-panel px-2.5 py-1.5 text-sm text-muted sm:bottom-5 sm:left-5`}><span className={`size-3 rounded-[3px] border ${selected ? 'border-[#a5d0ff] bg-[#1f6feb]' : 'border-[#4d6a97] bg-[#203354]'}`}/>{selected ? 'Selected country' : 'Political borders'}</div>
+    {hover && !dragging && <div className="pointer-events-none absolute bottom-17 left-1/2 max-w-[75%] -translate-x-1/2 rounded-md border border-chart-axis bg-raised px-3.5 py-2 text-center text-sm font-bold text-white shadow-lg">{hover.name}{shading && <span className="block font-normal text-[#c3d0e6]">{shading.has(hover.id) ? `${shading.get(hover.id)!.text} (${shading.get(hover.id)!.year})` : 'No recent data'}</span>}</div>}
     <div className="pointer-events-none absolute bottom-4 right-4 text-xs font-bold text-muted max-sm:bottom-2 max-sm:right-3 max-sm:font-normal sm:bottom-5 sm:right-5">Natural Earth</div>
+  </div>
+}
+
+function useLayer(layer: Layer | null) {
+  const [result, setResult] = useState<{ layer: Layer; values: Map<string, LayerValue> | null } | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    if (!layer) return
+    const request = new AbortController()
+    setResult(null)
+    loadLayer(layer, request.signal).then(
+      values => { if (!request.signal.aborted) setResult({ layer, values }) },
+      error => { if (!request.signal.aborted) { console.error(error); setResult({ layer, values: null }) } },
+    )
+    return () => request.abort()
+  }, [layer, attempt])
+  const current = layer && result?.layer === layer ? result : null
+  return { values: current?.values ?? null, failed: !!current && !current.values, retry: () => setAttempt(n => n + 1) }
+}
+function LayerPicker({ layer, onChange }: { layer: Layer | null; onChange: (layer: Layer | null) => void }) {
+  return <div data-tour="layers" role="group" aria-label="Color the map by" className="flex items-center gap-2 border-b border-line px-4 py-2 max-sm:overflow-x-auto max-sm:[scrollbar-width:none] sm:px-5">
+    {[null, ...layers].map(option => <button key={option?.id ?? 'none'} aria-pressed={option === layer} onClick={() => onChange(option)} className={`inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md border px-3 text-sm font-bold sm:min-h-10 ${option === layer ? 'border-accent bg-[#0d2347] text-[#a5d0ff]' : 'border-transparent text-muted hover:bg-raised hover:text-ink'}`}><Icon name={option?.icon ?? 'globe'} size={17}/>{option?.name ?? 'Countries'}</button>)}
+  </div>
+}
+function LayerLegend({ layer, values, failed, onRetry }: { layer: Layer; values: Map<string, LayerValue> | null; failed: boolean; onRetry: () => void }) {
+  return <div className="flex min-h-[53px] flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-line px-4 py-2.5 text-sm text-muted sm:px-5">
+    {failed ? <div role="status" className="flex items-center gap-3">{layer.name} couldn't be loaded.<button onClick={onRetry} className="min-h-11 font-bold text-accent hover:underline">Try again</button></div>
+      : !values ? <span role="status">Loading {layer.name.toLowerCase().replace('gdp', 'GDP')}…</span>
+      : <><ul aria-label={`${layer.name}, best to worst`} className="flex flex-wrap items-center gap-x-4 gap-y-1.5">{[...legend(layer), { label: 'No recent data', color: noDataColor }].map(({ label, color }) => <li key={label} className="flex items-center gap-2"><span className="size-3.5 rounded-[3px] border border-[#ffffff33]" style={{ background: color }}/>{label}</li>)}</ul><span className="sm:ml-auto">Latest year available. Bands are a guide, not a rating.</span></>}
   </div>
 }
 
@@ -481,13 +514,14 @@ function SourceLink({ href, children }: { href: string; children: ReactNode }) {
 // The address bar holds the current view, so Back, reload, and shared links all work.
 type Place = { country: Country | null; report: boolean }
 const placeName = (country: Country) => parentOf(country) ? country.name : country.id
+const readLayer = () => findLayer(new URLSearchParams(window.location.search).get('layer'))
 function readPlace(): Place {
   const query = new URLSearchParams(window.location.search), name = query.get('country')
   const country = name ? find(name.toUpperCase()) ?? countries.find(c => c.name === name) ?? null : null
   return { country, report: !!country && query.get('view') === 'report' }
 }
-function placeUrl({ country, report }: Place) {
-  if (!country) return window.location.pathname
+function placeUrl({ country, report }: Place, layer: Layer | null = null) {
+  if (!country) return window.location.pathname + (layer ? `?layer=${layer.id}` : '')
   return `${window.location.pathname}?${new URLSearchParams({ country: placeName(country), ...(report && { view: 'report' }) })}`
 }
 
@@ -497,10 +531,16 @@ export default function App() {
 function Explorer({ email, guestId }: { email: string; guestId: string | null }) {
   const [{ country: selected, report }, setPlace] = useState(readPlace)
   const [mapVersion, setMapVersion] = useState(0)
+  const [layer, setLayer] = useState(readLayer)
+  const shading = useLayer(layer)
   const { data, failed, retry } = useCountryData(selected)
   const explorerHeading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
-    const back = () => { setPlace(readPlace()); setMapVersion(v => v + 1) }
+    const back = () => {
+      const next = readPlace()
+      setPlace(next); setMapVersion(v => v + 1)
+      if (!next.country) setLayer(readLayer())
+    }
     window.addEventListener('popstate', back)
     return () => window.removeEventListener('popstate', back)
   }, [])
@@ -508,9 +548,13 @@ function Explorer({ email, guestId }: { email: string; guestId: string | null })
     document.title = selected ? `${selected.name}${report ? ' memo' : ''} — Atlas Risk` : 'Atlas Risk — Country Risk Explorer'
   }, [selected, report])
   function go(next: Place) {
-    window.history.pushState({ inApp: true }, '', placeUrl(next))
+    window.history.pushState({ inApp: true }, '', placeUrl(next, layer))
     // Render now so the new heading exists and can take focus.
     flushSync(() => { setPlace(next); setMapVersion(v => v + 1) })
+  }
+  function changeLayer(next: Layer | null) {
+    setLayer(next)
+    window.history.replaceState(window.history.state, '', placeUrl({ country: null, report: false }, next))
   }
   function select(country: Country) {
     if (country !== selected) go({ country, report: false })
@@ -526,7 +570,7 @@ function Explorer({ email, guestId }: { email: string; guestId: string | null })
   function signOut() {
     // Start the next person on the map instead of wherever this one left off.
     const home: Place = { country: null, report: false }
-    window.history.replaceState(null, '', placeUrl(home)); setPlace(home)
+    window.history.replaceState(null, '', placeUrl(home)); setPlace(home); setLayer(null)
     void supabase?.auth.signOut({ scope: 'local' })
   }
   function openReport() { go({ country: selected, report: true }); window.scrollTo(0, 0) }
@@ -567,8 +611,9 @@ function Explorer({ email, guestId }: { email: string; guestId: string | null })
         <Search selected={selected} onSelect={select}/>
       </div>
       <div className={`overflow-hidden rounded-lg border border-line bg-panel shadow-[0_0_40px_#1d63ed1f] ${selected ? 'grid max-sm:-mx-4 max-sm:rounded-none max-sm:border-x-0 max-sm:border-t-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,3fr)]' : ''}`}>
-        <WorldMap key={mapVersion} selected={selected} onSelect={select}/>
-        {selected ? <CountryPanel country={selected} data={data} failed={failed} onRetry={retry} onClose={returnToWorldMap} onReport={openReport}/> : <div className="flex min-h-[53px] flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 text-sm text-muted sm:px-5"><span className="flex items-center gap-2"><Icon name="cursor" size={17}/> <span className="max-sm:hidden">Select a country on the map to get started</span><span className="sm:hidden">Tap a country. Swipe or pinch to explore.</span></span><span className="hidden items-center gap-2 sm:flex"><Icon name="info" size={16}/> Drag to pan <span aria-hidden="true">·</span> Scroll to zoom</span></div>}
+        {!selected && <LayerPicker layer={layer} onChange={changeLayer}/>}
+        <WorldMap key={mapVersion} selected={selected} shading={selected ? null : shading.values} onSelect={select}/>
+        {selected ? <CountryPanel country={selected} data={data} failed={failed} onRetry={retry} onClose={returnToWorldMap} onReport={openReport}/> : layer ? <LayerLegend layer={layer} values={shading.values} failed={shading.failed} onRetry={shading.retry}/> : <div className="flex min-h-[53px] flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 text-sm text-muted sm:px-5"><span className="flex items-center gap-2"><Icon name="cursor" size={17}/> <span className="max-sm:hidden">Select a country on the map to get started</span><span className="sm:hidden">Tap a country. Swipe or pinch to explore.</span></span><span className="hidden items-center gap-2 sm:flex"><Icon name="info" size={16}/> Drag to pan <span aria-hidden="true">·</span> Scroll to zoom</span></div>}
       </div>
       {!selected && <div className="flex flex-wrap items-center gap-2.5 py-5 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none] sm:gap-3"><span className="mr-1 max-sm:hidden font-mono text-xs font-medium uppercase tracking-[0.14em] text-muted">Quick explore</span>{featured.map(c => <button key={c.id} onClick={() => select(c)} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-md border border-line bg-panel px-3 text-sm font-bold hover:border-accent hover:bg-raised"><span aria-hidden="true" className="text-base">{flag(c)}</span>{c.name}</button>)}</div>}
     </main>
