@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import rawCountries from './data/countries.json'
@@ -6,6 +6,8 @@ import { loadMetrics } from './data/economicData'
 import type { Metrics } from './data/economicData'
 import AuthGate from './AuthGate'
 import { supabase } from './supabase'
+import Tour, { markTourSeen, tourSeen, tourSteps } from './Tour'
+import type { TourPlace } from './Tour'
 import { Brand, Icon, plainButton, primaryButton } from './ui'
 import type { IconName } from './ui'
 
@@ -57,7 +59,7 @@ function Search({ selected, onSelect }: { selected: Country | null; onSelect: (c
     }
     if (e.key === 'Enter' && open && matches.length) { e.preventDefault(); choose(matches[Math.max(0, active)]) }
   }
-  return <div ref={wrap} className="relative z-30 w-full sm:w-[328px]" onBlur={e => { if (!wrap.current?.contains(e.relatedTarget)) setOpen(false) }}>
+  return <div ref={wrap} data-tour="search" className="relative z-30 w-full sm:w-[328px]" onBlur={e => { if (!wrap.current?.contains(e.relatedTarget)) setOpen(false) }}>
     <div className="flex h-[49px] items-center gap-3 rounded-md border border-line bg-panel px-3.5 text-muted shadow-[0_2px_4px_#0006] focus-within:border-accent">
       <Icon name="search" size={19}/>
       <input ref={input} value={query} onChange={e => { setQuery(e.target.value); setOpen(true); setActive(-1) }} onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onKeyDown={key} role="combobox" aria-label="Search for a country" aria-autocomplete="list" aria-expanded={open} aria-controls={open ? id : undefined} aria-activedescendant={open && active >= 0 ? `${id}-${active}` : undefined} placeholder="Search for a country…" className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none! placeholder:text-muted max-sm:text-base"/>
@@ -189,7 +191,7 @@ function WorldMap({ selected, onSelect }: { selected: Country | null; onSelect: 
     return { onClick: () => { if (!suppress.current) { setHover(null); setCamera(null); onSelect(c) } }, onPointerEnter: () => { if (!drag.current?.moved) setHover(c) }, onPointerLeave: () => setHover(old => old?.id === c.id ? null : old) }
   }
   const micro = countries.filter(c => c.area < 10)
-  return <div ref={viewport} className={`relative isolate overflow-hidden bg-[#04070e] ${selected ? 'h-[310px] max-sm:h-48 lg:h-auto lg:min-h-[596px]' : 'h-[340px] sm:h-[455px] xl:h-[clamp(470px,57vh,660px)]'}`}>
+  return <div ref={viewport} data-tour="map" className={`relative isolate overflow-hidden bg-[#04070e] ${selected ? 'h-[310px] max-sm:h-48 lg:h-auto lg:min-h-[596px]' : 'h-[340px] sm:h-[455px] xl:h-[clamp(470px,57vh,660px)]'}`}>
     <svg tabIndex={0} role="group" aria-label="Interactive world map. Use arrow keys to pan, plus or minus to zoom, or use country search to select a country." className={`absolute inset-0 size-full touch-pan-y lg:touch-none outline-offset-[-4px]! ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`} viewBox={`${view.x - view.w / 2} ${view.y - h / 2} ${view.w} ${h}`} onKeyDown={mapKeys} onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onPointerLeave={() => { if (drag.current && !drag.current.moved) drag.current = null; setHover(null) }}>
       <defs><radialGradient id="water"><stop stopColor="#081122"/><stop offset="1" stopColor="#04070e"/></radialGradient></defs>
       <rect x="-2500" y="-5000" width="6200" height="11000" fill="url(#water)" pointerEvents="none"/>
@@ -338,18 +340,18 @@ function CountryPanel({ country, data, failed, onRetry, onClose, onReport }: { c
     {parentOf(country) && <p className="mt-4 flex items-start gap-2.5 rounded-md border border-[#2b5aa8] bg-[#0d2347] px-3.5 py-2.5 text-sm text-[#a5d0ff]"><Icon name="info" size={18}/>{country.name} has no figures of its own. These are for {parentOf(country)?.name} as a whole.</p>}
     {!data && failed && <div role="status" className="mt-4 grid min-h-80 place-content-center justify-items-center gap-3 rounded-md border border-line p-5 text-center text-sm text-muted"><p>Economic data for {country.name} couldn't be loaded. Check your connection and try again.</p><button onClick={onRetry} className={plainButton}>Try again</button></div>}
     {!data && !failed && <div role="status" className="mt-4 grid animate-pulse gap-3 sm:grid-cols-2"><span className="sr-only">Loading economic data…</span><div className="h-84 rounded-md border border-line bg-raised/40 sm:col-span-2"/><div className="h-80 rounded-md border border-line bg-raised/40"/><div className="h-80 rounded-md border border-line bg-raised/40"/></div>}
-    {empty && <div className="mt-4 grid min-h-60 place-content-center gap-1.5 rounded-md border border-line p-5 text-center"><p className="font-bold">No economic data for {country.name}</p><p className="text-sm text-muted">The World Bank and Penn World Table don't publish these figures for it.</p></div>}
+    {empty && <div data-tour="data" className="mt-4 grid min-h-60 place-content-center gap-1.5 rounded-md border border-line p-5 text-center"><p className="font-bold">No economic data for {country.name}</p><p className="text-sm text-muted">The World Bank and Penn World Table don't publish these figures for it.</p></div>}
     {data && !empty && <><div className="mt-4 grid gap-3 sm:grid-cols-2">
       {[...trends, 1].map(i => {
         const m = indicators[i], values = data.metrics[i], latest = values.at(-1)
-        return <div key={m.name} className={`min-w-0 rounded-md border border-line p-3.5 sm:p-4 ${i < 2 ? 'sm:col-span-2' : ''}`}><div className="flex items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-md bg-raised text-accent"><Icon name={m.icon} size={17}/></span><h4 className="text-sm font-bold">{m.name}</h4>{isOld(values) && <span className="ml-auto rounded border border-[#8a6420] bg-[#2b200c] px-2 py-0.5 text-xs font-bold text-[#ffd27a]">Last reported {latest![0]}</span>}</div><div className="mt-3 flex items-end justify-between gap-2"><div><div className="font-display text-[24px] font-extrabold leading-tight tracking-[-0.04em]">{latest ? valueText(latest[1], i) : '—'}</div><p className="mt-1 text-sm text-muted">{latest ? `${m.note} · ${latest[0]}` : 'No data available'}</p>{changeText(values, i) && <p className="mt-0.5 text-sm font-bold text-[#a5d0ff]">{changeText(values, i)}</p>}</div>{i === 1 && <Sparkline values={values}/>}</div>{i === 0 && values.length > 0 ? <div className="mt-4 grid gap-x-6 gap-y-5 lg:grid-cols-2">
+        return <div key={m.name} data-tour={i === 0 ? 'data' : undefined} className={`min-w-0 scroll-mt-20 rounded-md border border-line p-3.5 sm:p-4 ${i < 2 ? 'sm:col-span-2' : ''}`}><div className="flex items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-md bg-raised text-accent"><Icon name={m.icon} size={17}/></span><h4 className="text-sm font-bold">{m.name}</h4>{isOld(values) && <span className="ml-auto rounded border border-[#8a6420] bg-[#2b200c] px-2 py-0.5 text-xs font-bold text-[#ffd27a]">Last reported {latest![0]}</span>}</div><div className="mt-3 flex items-end justify-between gap-2"><div><div className="font-display text-[24px] font-extrabold leading-tight tracking-[-0.04em]">{latest ? valueText(latest[1], i) : '—'}</div><p className="mt-1 text-sm text-muted">{latest ? `${m.note} · ${latest[0]}` : 'No data available'}</p>{changeText(values, i) && <p className="mt-0.5 text-sm font-bold text-[#a5d0ff]">{changeText(values, i)}</p>}</div>{i === 1 && <Sparkline values={values}/>}</div>{i === 0 && values.length > 0 ? <div className="mt-4 grid gap-x-6 gap-y-5 lg:grid-cols-2">
           <div className="min-w-0"><h5 className="text-sm font-bold">Total output</h5><TrendChart values={values} i={0} name="Real GDP"/></div>
           <div className="min-w-0"><h5 className="text-sm font-bold">Annual growth</h5><TrendChart values={growth(values)} i={growthFormat} name="Real GDP growth"/></div>
         </div> : i !== 1 && <TrendChart values={values} i={i}/>}</div>
       })}
     </div>
     <TrendTable country={data}/></>}
-    <div className="mt-auto flex flex-wrap items-center justify-between gap-4 pt-5 max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-40 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:px-4 max-sm:py-3"><p className="flex max-sm:hidden items-center gap-2 text-sm text-muted"><Icon name="info" size={17}/> World Bank & Penn World Table</p><button onClick={onReport} disabled={!data || empty} className={`${primaryButton} ml-auto max-sm:w-full disabled:opacity-50`}><Icon name="file" size={18}/>Generate Report<Icon name="arrow" size={17}/></button></div>
+    <div className="mt-auto flex flex-wrap items-center justify-between gap-4 pt-5 max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-40 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:px-4 max-sm:py-3"><p className="flex max-sm:hidden items-center gap-2 text-sm text-muted"><Icon name="info" size={17}/> World Bank & Penn World Table</p><button data-tour="generate" onClick={onReport} disabled={!data || empty} className={`${primaryButton} ml-auto max-sm:w-full disabled:opacity-50`}><Icon name="file" size={18}/>Generate Report<Icon name="arrow" size={17}/></button></div>
   </section>
 }
 
@@ -448,13 +450,13 @@ function Report({ country, onBack }: { country: CountryData; onBack: () => void 
         <div className="flex items-center gap-2 font-mono text-xs font-medium uppercase tracking-[0.15em] text-accent"><Icon name="file" size={17}/> Memo workspace</div>
         <h1 ref={heading} tabIndex={-1} className="mt-2 font-display text-[27px] font-extrabold tracking-tight">Report preview</h1>
         <p className="mt-2 text-sm leading-relaxed text-muted max-sm:hidden">Drag sections or use the arrows to change their order in the memo.</p>
-        <button aria-expanded={arranging} onClick={() => setArranging(!arranging)} className={`${plainButton} mt-3 w-full sm:hidden`}>Reorder sections<span className="ml-auto"><Icon name={arranging ? 'up' : 'chevron'} size={17}/></span></button>
-        <ol className={`mt-6 grid gap-2 max-sm:mt-2 ${arranging ? '' : 'max-sm:hidden'}`}>
+        <button data-tour="sections" aria-expanded={arranging} onClick={() => setArranging(!arranging)} className={`${plainButton} mt-3 w-full sm:hidden`}>Reorder sections<span className="ml-auto"><Icon name={arranging ? 'up' : 'chevron'} size={17}/></span></button>
+        <ol data-tour="sections" className={`mt-6 grid gap-2 max-sm:mt-2 ${arranging ? '' : 'max-sm:hidden'}`}>
           {order.map((s, i) => <li key={s} draggable onDragStart={e => { dragged.current = s; e.dataTransfer.setData('text/plain', s); e.dataTransfer.effectAllowed = 'move' }} onDragOver={e => { if (dragged.current) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver(s) } }} onDrop={e => { e.preventDefault(); if (dragged.current) reorder(dragged.current, s); dragged.current = null; setOver(null) }} onDragEnd={() => { dragged.current = null; setOver(null) }} className={`flex min-w-0 cursor-grab items-center gap-2 rounded-md border pl-2.5 ${over === s ? 'border-accent bg-raised' : 'border-line bg-canvas'}`}><span className="text-muted max-sm:hidden"><Icon name="grip" size={17}/></span><span className="flex-1 py-2 text-sm font-bold">{s}</span><div className="flex shrink-0"><button aria-label={`Move ${s} up`} disabled={!i} onClick={() => reorder(s, order[i - 1])} className="grid size-11 place-items-center rounded-md hover:bg-raised disabled:text-[#52647f]"><Icon name="up" size={17}/></button><button aria-label={`Move ${s} down`} disabled={i === order.length - 1} onClick={() => reorder(s, order[i + 1])} className="grid size-11 place-items-center rounded-md hover:bg-raised disabled:text-[#52647f]"><Icon name="chevron" size={17}/></button></div></li>)}
         </ol>
         <div className="relative pt-4 max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-40 max-sm:border-t max-sm:border-line max-sm:bg-panel max-sm:px-4 max-sm:py-3" onKeyDown={e => { if (e.key === 'Escape' && menu) { e.preventDefault(); closeMenu() } }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false) }}>
           {menu && <div id="export-formats" role="group" aria-label="Export formats" className="absolute inset-x-0 z-10 sm:top-16 sm:mt-2 max-sm:bottom-full max-sm:mb-2 max-sm:inset-x-4 rounded-md border border-line bg-panel p-2 shadow-lg"><div className="px-2 pb-2.5 pt-1 font-mono text-xs font-medium uppercase tracking-[0.12em] text-muted">File format</div>{([['pdf', 'PDF document'], ['doc', 'Word document (.doc)'], ['json', 'JSON file']] as const).map(([ext, label], i) => <button ref={i === 0 ? firstOption : undefined} key={ext} onClick={() => void exportReport(ext)} className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm font-bold hover:bg-raised"><Icon name="file" size={17}/>{label}</button>)}</div>}
-          <button ref={exportButton} disabled={exporting} aria-expanded={menu} aria-controls={menu ? 'export-formats' : undefined} onClick={() => setMenu(!menu)} className={`${primaryButton} w-full disabled:opacity-75`}><Icon name="download" size={18}/>{exporting ? 'Exporting…' : 'Export'}<span className="ml-auto"><Icon name={menu ? 'up' : 'chevron'} size={17}/></span></button>
+          <button data-tour="export" ref={exportButton} disabled={exporting} aria-expanded={menu} aria-controls={menu ? 'export-formats' : undefined} onClick={() => setMenu(!menu)} className={`${primaryButton} w-full disabled:opacity-75`}><Icon name="download" size={18}/>{exporting ? 'Exporting…' : 'Export'}<span className="ml-auto"><Icon name={menu ? 'up' : 'chevron'} size={17}/></span></button>
           <p aria-live="polite" className="mt-2 min-h-5 text-sm text-muted max-sm:min-h-0 max-sm:empty:hidden">{message}</p>
         </div>
       </aside>
@@ -490,9 +492,9 @@ function placeUrl({ country, report }: Place) {
 }
 
 export default function App() {
-  return <AuthGate>{email => <Explorer email={email}/>}</AuthGate>
+  return <AuthGate>{(email, guest) => <Explorer email={email} guest={guest}/>}</AuthGate>
 }
-function Explorer({ email }: { email: string }) {
+function Explorer({ email, guest }: { email: string; guest: boolean }) {
   const [{ country: selected, report }, setPlace] = useState(readPlace)
   const [mapVersion, setMapVersion] = useState(0)
   const { data, failed, retry } = useCountryData(selected)
@@ -527,12 +529,28 @@ function Explorer({ email }: { email: string }) {
     else go({ country: selected, report: false })
     window.scrollTo(0, 0)
   }
-  if (report && data) return <Report country={data} onBack={closeReport}/>
-  return <div className="flex min-h-dvh flex-col">
+  // Tour: it follows the reader, so opening a country or report by hand moves it along too.
+  const place: TourPlace = report ? 'report' : selected ? 'country' : 'map'
+  const [step, setStep] = useState<number | null>(() => guest && place === 'map' && !tourSeen() ? 0 : null)
+  useEffect(() => {
+    if (step !== null && tourSteps[step].place !== place) setStep(tourSteps.findIndex(s => s.place === place))
+  }, [step, place])
+  function showStep(next: number) {
+    const to = tourSteps[next].place
+    setStep(next)
+    if (to === place) return
+    const hasData = !data || data.metrics.some(values => values.length)
+    window.scrollTo(0, 0) // before rendering: the tour then scrolls to its own target
+    go({ country: to === 'map' ? null : selected && hasData ? selected : find('DEU')!, report: to === 'report' })
+  }
+  const closeTour = useCallback(() => { markTourSeen(); setStep(null); document.getElementById('tour-button')?.focus({ preventScroll: true }) }, [])
+  const tour = step !== null && <Tour step={step} onStep={showStep} onClose={closeTour}/>
+  if (report && data) return <><Report country={data} onBack={closeReport}/>{tour}</>
+  return <><div className="flex min-h-dvh flex-col">
     <header className="border-b border-line bg-panel">
       <div className="mx-auto flex min-h-[69px] max-w-[1700px] items-center justify-between gap-4 px-4 sm:px-8 lg:px-12">
         <Brand/>
-        <div className="flex h-[69px] items-center gap-3 sm:gap-6"><span className="hidden h-full items-center gap-2 border-b-2 border-accent px-1 pt-0.5 text-sm font-bold text-accent sm:flex" aria-current="page"><Icon name="globe" size={17}/> Explore map</span><span className="hidden max-w-60 truncate text-sm text-muted md:block" title={email}>{email}</span><button onClick={() => void supabase?.auth.signOut({ scope: 'local' })} aria-label="Sign out" className={`${plainButton} max-sm:w-11 max-sm:px-0`}><Icon name="logout" size={17}/><span className="max-sm:hidden">Sign out</span></button></div>
+        <div className="flex h-[69px] items-center gap-3 sm:gap-6"><span className="hidden h-full items-center gap-2 border-b-2 border-accent px-1 pt-0.5 text-sm font-bold text-accent sm:flex" aria-current="page"><Icon name="globe" size={17}/> Explore map</span><span className="hidden max-w-60 truncate text-sm text-muted md:block" title={email}>{email}</span><button id="tour-button" aria-label="Start tour" onClick={() => showStep(0)} className={`${plainButton} max-sm:w-11 max-sm:px-0`}><Icon name="help" size={17}/><span className="max-sm:hidden">Tour</span></button><button onClick={() => void supabase?.auth.signOut({ scope: 'local' })} aria-label="Sign out" className={`${plainButton} max-sm:w-11 max-sm:px-0`}><Icon name="logout" size={17}/><span className="max-sm:hidden">Sign out</span></button></div>
       </div>
     </header>
     {selected && <nav aria-label="Country" className="sticky top-0 z-30 flex items-center gap-3 border-b border-line bg-panel px-4 py-1.5 sm:hidden"><h1 className="sr-only">Country Risk Explorer</h1><button onClick={returnToWorldMap} className="-ml-1 flex min-h-11 shrink-0 items-center gap-1.5 rounded px-1 text-sm font-bold text-accent"><Icon name="back" size={18}/>World map</button><span aria-hidden="true" className="ml-auto truncate text-sm font-bold">{flag(selected)} {selected.name}</span></nav>}
@@ -551,5 +569,5 @@ function Explorer({ email }: { email: string }) {
       <span>Economic data snapshot <span aria-hidden="true">·</span> Years vary by indicator</span>
       <div className="flex flex-wrap items-center gap-x-3"><SourceLink href="https://data.worldbank.org/">World Bank</SourceLink><span aria-hidden="true">·</span><SourceLink href="https://doi.org/10.34894/FABVLR">Penn World Table</SourceLink></div>
     </footer>
-  </div>
+  </div>{tour}</>
 }

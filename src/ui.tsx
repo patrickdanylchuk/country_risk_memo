@@ -23,6 +23,7 @@ const glyphs = {
   up: <path d="m6 15 6-6 6 6"/>,
   check: <path d="m5 12 4 4L19 6"/>,
   logout: <path d="M10 4H5v16h5m5-12 4 4-4 4m4-4H10"/>,
+  help: <><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1.9-1.1 1.8m0 3v.1"/></>,
   external: <path d="M13 5h6v6m0-6-8 8m7 0v6H5V6h6"/>,
 }
 export type IconName = keyof typeof glyphs

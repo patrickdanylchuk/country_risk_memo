@@ -98,7 +98,7 @@ function AuthForm({ mode, options, onMode, onReset }: { mode: Mode; options: Sig
   </form>
 }
 
-export default function AuthGate({ children }: { children: (email: string) => ReactNode }) {
+export default function AuthGate({ children }: { children: (email: string, guest: boolean) => ReactNode }) {
   const [session, setSession] = useState<Session | null | undefined>(supabase ? undefined : null)
   const [mode, setMode] = useState<Mode>(openedFromResetLink ? 'reset' : 'signin')
   const [options, setOptions] = useState<SignInOptions | null>(null)
@@ -114,7 +114,7 @@ export default function AuthGate({ children }: { children: (email: string) => Re
     })
     return () => data.subscription.unsubscribe()
   }, [])
-  if (session && mode !== 'reset') return children(session.user.email || (session.user.is_anonymous ? 'Guest' : 'Signed in'))
+  if (session && mode !== 'reset') return children(session.user.email || (session.user.is_anonymous ? 'Guest' : 'Signed in'), !!session.user.is_anonymous)
   return <main className="flex min-h-dvh flex-col items-center justify-center gap-7 px-4 py-10">
     <Brand/>
     {!supabase ? <p role="alert" className="max-w-[420px] text-center text-sm text-muted">The app isn't connected to Supabase. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY, then rebuild or restart it.</p>
